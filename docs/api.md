@@ -9,46 +9,46 @@
 - 前缀 `/api`，请求和返回都是 JSON，字段用 camelCase。
 - 时间一律用 ISO 8601 UTC 字符串，如 `2026-12-20T06:00:00.000Z`；前端按手机本地时区显示。
 - 凭证放在请求头里：发起人凭证 `X-Organizer-Token`，报名凭证 `X-Registration-Token`。不放在网址和请求体里（网址会进浏览器历史和日志）。
-- “字数”按 Unicode 字符数算（`Array.from(s).length`），先去掉首尾空格。
+- 文字字段（`title`、`location`、`description`、`nickname`、`phone`）先去掉首尾空格，再校验、入库、比较和返回；库里存的、接口返回的都是去掉首尾空格后的值。昵称是否重复，也按去掉首尾空格后的值比较。
+- “字数”按 Unicode 字符数算（`Array.from(s).length`）。
+- `/api` 下所有返回都带 `Cache-Control: no-store`，浏览器和代理不缓存（返回里可能有手机号和凭证）。
 
 ## 失败时的返回
+
+`/api` 下所有失败都用同一个格式，包括请求格式错误、路径不存在和服务出错：
 
 ```json
 { "error": { "code": "VALIDATION_FAILED", "fields": { "nickname": "NICKNAME_TAKEN" } } }
 ```
 
-`fields` 只在 `VALIDATION_FAILED` 时有；前端按字段把原因显示在对应输入框下。格式类的字段错误（除 `NICKNAME_TAKEN` 外的所有原因）一次全部返回；`NICKNAME_TAKEN` 要查库，只会单独返回，见下面的检查顺序。
+`fields` 只在 `VALIDATION_FAILED` 时有；前端按字段把原因显示在对应输入框下。
 
 | HTTP | code | 什么时候 |
 | --- | --- | --- |
+| 400 | `BAD_REQUEST` | 请求体不是合法 JSON、不是 JSON 对象，或字段类型不对（如 `capacity` 传了对象） |
 | 400 | `VALIDATION_FAILED` | 字段校验不过，见下表 |
 | 403 | `FORBIDDEN` | 取消或移除时凭证不对 |
 | 404 | `EVENT_NOT_FOUND` | 活动不存在（和 5xx 区分开） |
+| 404 | `NOT_FOUND` | `/api` 下没有这个路径（不回退到页面的 `index.html`） |
 | 409 | `EVENT_FULL` | 已报满 |
 | 409 | `EVENT_STARTED` | 活动已开始，名单锁定 |
 | 500 | `INTERNAL` | 服务出错 |
+
+前端把 `NOT_FOUND`、`INTERNAL`、`BAD_REQUEST`、网络不通和返回不是上面格式的情况都当作“加载失败”或“没建成，再试一次”处理；只有 `EVENT_NOT_FOUND` 显示“没找到这个活动”。
 
 字段原因（`fields` 里的值）：
 
 | 字段 | 规则 | 原因标识 |
 | --- | --- | --- |
-| `title` | 必填，去掉首尾空格后 1–30 字 | `TITLE_REQUIRED`、`TITLE_TOO_LONG` |
-| `startAt` | 必填，合法时间，晚于当前时间 | `START_AT_REQUIRED`、`START_AT_INVALID`、`START_AT_NOT_FUTURE` |
+| `title` | 必填，1–30 字 | `TITLE_REQUIRED`、`TITLE_TOO_LONG` |
+| `startAt` | 必填；只接受带 `Z` 的完整 UTC 时间字符串，格式 `YYYY-MM-DDTHH:mm:ssZ` 或 `YYYY-MM-DDTHH:mm:ss.sssZ`，且是真实存在的时刻；晚于当前时间 | `START_AT_REQUIRED`（缺少或空字符串）、`START_AT_INVALID`（其余任何写法，包括不带 `Z`、带 `+08:00`、只有日期）、`START_AT_NOT_FUTURE` |
 | `location` | 必填，最多 40 字 | `LOCATION_REQUIRED`、`LOCATION_TOO_LONG` |
-| `capacity` | 1–99 的整数 | `CAPACITY_NOT_INTEGER`（小数、非数字）、`CAPACITY_OUT_OF_RANGE` |
+| `capacity` | 1–99 的整数（JSON 数字） | `CAPACITY_NOT_INTEGER`（小数、非数字）、`CAPACITY_OUT_OF_RANGE` |
 | `description` | 选填，最多 200 字 | `DESCRIPTION_TOO_LONG` |
-| `nickname` | 去掉首尾空格后 1–12 字，同一活动内不重复 | `NICKNAME_REQUIRED`、`NICKNAME_TOO_LONG`、`NICKNAME_TAKEN` |
+| `nickname` | 1–12 字，同一活动内不重复 | `NICKNAME_REQUIRED`、`NICKNAME_TOO_LONG`、`NICKNAME_TAKEN` |
 | `phone` | 1 开头的 11 位数字 | `PHONE_INVALID`（空也算这个） |
 
-同时有多个问题时，按这个顺序只返回第一种：
-
-1. 活动不存在：`404 EVENT_NOT_FOUND`
-2. 活动已开始：`409 EVENT_STARTED`
-3. 格式类字段校验（不查库）：`400 VALIDATION_FAILED`，`fields` 里列出所有格式错误
-4. 已报满：`409 EVENT_FULL`
-5. 昵称重复：`400 VALIDATION_FAILED`，`fields` 里只有 `nickname: NICKNAME_TAKEN`
-
-`NICKNAME_TAKEN` 只在其余字段都通过、且活动没报满时才返回：活动已报满时，昵称重复也返回 `EVENT_FULL`。这个顺序和后端的写法一致（见 [architecture.md](architecture.md#最后一个名额不超卖)）。
+格式类的字段错误（除 `NICKNAME_TAKEN` 外的所有原因，不用查库就能判断）一次全部返回。`NICKNAME_TAKEN` 要查库，只在其余字段都通过时单独返回。
 
 ## 建活动 `POST /api/events`
 
@@ -64,7 +64,9 @@
 { "slug": "k3Fz9QaB1x", "organizerToken": "<43 位随机串>", "event": { "...": "同“看活动”的返回" } }
 ```
 
-失败：`400 VALIDATION_FAILED`。
+返回里的 `event` 就是用这个发起人凭证读活动时的结果：`viewer.isOrganizer` 为 `true`，`viewer.registrationId` 为 `null`，`registrations` 为空数组。
+
+失败：`400 BAD_REQUEST`、`400 VALIDATION_FAILED`。
 
 ## 看活动 `GET /api/events/:slug`
 
@@ -89,7 +91,7 @@
 
 - `registrations` 按报名先后排列。
 - 只有 `X-Organizer-Token` 正确时，`viewer.isOrganizer` 为 `true`，每条报名多一个 `phone` 字段。凭证不对按公开结果返回，不报错。公开结果里任何地方都没有手机号。
-- `X-Registration-Token` 对应本活动里一条现存报名时，`viewer.registrationId` 是那条的 id，前端据此标“（你）”和强调座位；报名已被取消或移除时是 `null`，前端据此清掉本地存的报名凭证。
+- `X-Registration-Token` 对应本活动里一条现存报名时，`viewer.registrationId` 是那条的 id，前端据此标“（你）”和强调座位；否则是 `null`。
 - “还剩 N 个”和“是否已报满”由前端用 `capacity - registeredCount` 算，不另给字段。
 - 失败：`404 EVENT_NOT_FOUND`。
 
@@ -107,7 +109,19 @@
 { "registration": { "id": "r8Hd2kLq0z", "nickname": "土豆", "registeredAt": "2026-12-16T08:00:00.000Z" }, "registrationToken": "<43 位随机串>" }
 ```
 
-失败：`404 EVENT_NOT_FOUND`、`409 EVENT_STARTED`、`400 VALIDATION_FAILED`、`409 EVENT_FULL`。前端收到 `EVENT_FULL` 时显示“刚刚报满了”，并重新读取活动，切到已报满。
+同时有多个问题时，按这个顺序只返回第一种：
+
+1. 活动不存在：`404 EVENT_NOT_FOUND`
+2. 活动已开始：`409 EVENT_STARTED`
+3. 已报满：`409 EVENT_FULL`。不管提交的昵称和手机号对不对，都先返回这个。
+4. 请求格式错误：`400 BAD_REQUEST`
+5. 格式类字段校验：`400 VALIDATION_FAILED`，`fields` 里列出所有格式错误
+6. 写库时发现已被别人抢满：`409 EVENT_FULL`
+7. 昵称重复：`400 VALIDATION_FAILED`，`fields` 里只有 `nickname: NICKNAME_TAKEN`
+
+后端怎么保证这个顺序，见 [architecture.md](architecture.md) “最后一个名额不超卖”一节。
+
+前端收到 `EVENT_FULL` 时显示“刚刚报满了”，并重新读取活动，切到已报满。收到 `EVENT_STARTED` 时重新读取活动，切到已开始。
 
 ## 取消报名 / 移除 `DELETE /api/events/:slug/registrations/:id`
 
@@ -116,15 +130,19 @@
 - 带正确的 `X-Organizer-Token`：发起人移除这条报名；
 - 带 `X-Registration-Token`，且正是这条报名的凭证：本人取消。
 
-后端按（活动，id）一起查这条报名：`id` 不属于路径里这个活动时，当作“报名不存在”处理，返回 `204`，不删任何东西。所以一个活动的发起人凭证删不了别的活动的报名。
+后端按（活动，id）一起查这条报名：`id` 不属于路径里这个活动时，当作“报名不存在”处理，不删任何东西。所以一个活动的发起人凭证删不了别的活动的报名。
 
-| 结果 | 返回 |
-| --- | --- |
-| 删除成功 | `204`，无返回体 |
-| 这个活动下没有这条报名（含重复提交、`id` 属于别的活动） | `204` |
-| 这个活动下有这条报名，但两种凭证都不对 | `403 FORBIDDEN` |
-| 活动已开始 | `409 EVENT_STARTED` |
-| 活动不存在 | `404 EVENT_NOT_FOUND` |
+同时有多个情况时，按这个顺序只返回第一种：
+
+| 顺序 | 情况 | 返回 |
+| --- | --- | --- |
+| 1 | 活动不存在 | `404 EVENT_NOT_FOUND` |
+| 2 | 活动已开始（不管报名在不在、凭证对不对） | `409 EVENT_STARTED` |
+| 3 | 这个活动下没有这条报名（含重复提交、`id` 属于别的活动；不管凭证对不对） | `204` |
+| 4 | 这个活动下有这条报名，但两种凭证都不对 | `403 FORBIDDEN` |
+| 5 | 删除成功 | `204`，无返回体 |
+
+前端收到 `EVENT_STARTED` 或 `FORBIDDEN` 时重新读取活动，按最新状态显示。
 
 ## 凭证
 
@@ -136,4 +154,9 @@
   ```
 
   两个字段都可能没有。前端只在 `web/src/storage.ts` 一处读写它。
-- 换浏览器、清浏览器数据后认不出发起人和报名人，第一版接受。
+- 前端只在这两种情况下清掉本地存的报名凭证：
+  - 本人取消返回 `204`；
+  - 带着这个报名凭证读活动，返回 `200`，而 `viewer.registrationId` 是 `null` 或不等于本地存的 `id`（说明已被移除）。
+
+  网络不通、`5xx`、`404` 和其他失败都不清，下次再试。发起人凭证前端不主动清。
+- 浏览器按地址分开存数据：换浏览器、清浏览器数据，或者打开页面用的地址变了（`localhost` 和局域网地址算两个，电脑的局域网 IP 变了也算），都认不出发起人和报名人。第一版接受。
