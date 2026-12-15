@@ -17,7 +17,7 @@
 { "error": { "code": "VALIDATION_FAILED", "fields": { "nickname": "NICKNAME_TAKEN" } } }
 ```
 
-`fields` 只在 `VALIDATION_FAILED` 时有，一次返回所有出错的字段；前端按字段把原因显示在对应输入框下。
+`fields` 只在 `VALIDATION_FAILED` 时有；前端按字段把原因显示在对应输入框下。格式类的字段错误（除 `NICKNAME_TAKEN` 外的所有原因）一次全部返回；`NICKNAME_TAKEN` 要查库，只会单独返回，见下面的检查顺序。
 
 | HTTP | code | 什么时候 |
 | --- | --- | --- |
@@ -40,7 +40,15 @@
 | `nickname` | 去掉首尾空格后 1–12 字，同一活动内不重复 | `NICKNAME_REQUIRED`、`NICKNAME_TOO_LONG`、`NICKNAME_TAKEN` |
 | `phone` | 1 开头的 11 位数字 | `PHONE_INVALID`（空也算这个） |
 
-同时有多个问题时按这个顺序只返回第一种：活动不存在 → 活动已开始 → 字段校验 → 已报满。昵称重复在写库时由唯一约束发现，也按 `VALIDATION_FAILED` + `nickname: NICKNAME_TAKEN` 返回。
+同时有多个问题时，按这个顺序只返回第一种：
+
+1. 活动不存在：`404 EVENT_NOT_FOUND`
+2. 活动已开始：`409 EVENT_STARTED`
+3. 格式类字段校验（不查库）：`400 VALIDATION_FAILED`，`fields` 里列出所有格式错误
+4. 已报满：`409 EVENT_FULL`
+5. 昵称重复：`400 VALIDATION_FAILED`，`fields` 里只有 `nickname: NICKNAME_TAKEN`
+
+`NICKNAME_TAKEN` 只在其余字段都通过、且活动没报满时才返回：活动已报满时，昵称重复也返回 `EVENT_FULL`。这个顺序和后端的写法一致（见 [architecture.md](architecture.md#最后一个名额不超卖)）。
 
 ## 建活动 `POST /api/events`
 
@@ -108,11 +116,13 @@
 - 带正确的 `X-Organizer-Token`：发起人移除这条报名；
 - 带 `X-Registration-Token`，且正是这条报名的凭证：本人取消。
 
+后端按（活动，id）一起查这条报名：`id` 不属于路径里这个活动时，当作“报名不存在”处理，返回 `204`，不删任何东西。所以一个活动的发起人凭证删不了别的活动的报名。
+
 | 结果 | 返回 |
 | --- | --- |
 | 删除成功 | `204`，无返回体 |
-| 这条报名已经不存在（含重复提交） | `204` |
-| 报名还在，但两种凭证都不对 | `403 FORBIDDEN` |
+| 这个活动下没有这条报名（含重复提交、`id` 属于别的活动） | `204` |
+| 这个活动下有这条报名，但两种凭证都不对 | `403 FORBIDDEN` |
 | 活动已开始 | `409 EVENT_STARTED` |
 | 活动不存在 | `404 EVENT_NOT_FOUND` |
 
