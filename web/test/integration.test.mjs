@@ -24,9 +24,10 @@ return real(origin+path,options)
 })
 afterAll(async()=>{
 vi.unstubAllGlobals()
-await new Promise(done=>server.close(done))
-db.close()
-rmSync(directory,{recursive:true,force:true})
+// 启动中途失败时也要把临时目录删掉。
+if(server?.listening)await new Promise(done=>server.close(done))
+db?.close()
+if(directory)rmSync(directory,{recursive:true,force:true})
 })
 
 const soon=()=>new Date(Date.now()+3*86400000).toISOString()

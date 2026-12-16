@@ -10,7 +10,7 @@ return fetch
 afterEach(()=>{vi.unstubAllGlobals()})
 it('删除凭证只在请求头',async()=>{
 const fetch=respond(null,204)
-const organizerToken=crypto.getRandomValues(new Uint32Array(4)).join('')
+const organizerToken='o'.repeat(43)
 await deleteRegistration('demo','abc',{organizerToken})
 expect(fetch).toHaveBeenCalledWith('/api/events/demo/registrations/abc',expect.objectContaining({method:'DELETE',headers:{[TOKEN_HEADERS.organizer]:organizerToken}}))
 })

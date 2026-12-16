@@ -57,9 +57,14 @@ await succeeded('register')
 return true
 }
 if(!await refresh())return false
-// 这个浏览器存着的报名已经不在了（重新读取时清掉了）：表单接着发报名，仍算报名中。
-continues=outcome==='existing'&&!identity(props.slug).registration
-if(outcome==='existing')return true
+if(outcome==='existing'){
+if(identity(props.slug).registration)return true
+// 这个浏览器存着的报名已经不在了（重新读取时清掉了）。表单还在就接着报名，仍算报名中；
+// 活动已经报满或开始、表单被换掉了，就到此为止，不再发报名。
+const latest=event.value
+continues=!!latest&&!latest.started&&latest.registeredCount<latest.capacity
+return continues
+}
 // 报满之后又有人退出：读到的活动还有空位，就按没报上提示，让用户再点一次。
 const full=event.value?.capacity===event.value?.registeredCount
 fullNotice.value=outcome==='full'&&full
