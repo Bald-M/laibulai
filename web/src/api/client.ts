@@ -1,5 +1,5 @@
 import { ERROR_STATUS, FIELD_ERRORS, TOKEN_HEADERS, LIMITS, PHONE_PATTERN, type ErrorCode, type Field, type GetEventResponse, type CreateEventResponse, type RegisterRequest, type RegisterResponse, type StoredCredentials,type TokenHeaders } from '../../../shared/contract.ts'
-import {NICKNAME_INVALID_CHAR,type CreateInput} from '../forms'
+import type {CreateInput} from '../forms'
 
 function headers(identity:StoredCredentials){
 const result:TokenHeaders={}
@@ -20,7 +20,7 @@ valid(typeof code==='string' && ERROR_STATUS[code as ErrorCode]===status)
 if(code==='VALIDATION_FAILED'){
 valid(object(fields)&&Object.keys(fields).length)
 for(const [field,reason] of Object.entries(fields)){
-valid(allowed.includes(field as Field) && typeof reason==='string' && ((FIELD_ERRORS[field as Field] as readonly string[]).includes(reason)||(field==='nickname'&&reason===NICKNAME_INVALID_CHAR)))
+valid(allowed.includes(field as Field) && typeof reason==='string' && (FIELD_ERRORS[field as Field] as readonly string[]).includes(reason))
 }
 valid(fields.nickname!=='NICKNAME_TAKEN'||Object.keys(fields).length===1)
 }else valid(fields===undefined)

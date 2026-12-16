@@ -1,4 +1,4 @@
-import {it,expect,beforeEach,afterEach,vi} from 'vitest'
+import {it,expect,beforeEach,afterEach,vi,describe} from 'vitest'
 import {createEvent,getEvent,register,deleteRegistration} from '../src/api/mock'
 const form={title:' 周六羽毛球局 ',location:' 示例场馆 ',startAt:new Date(Date.now()+86400000).toISOString(),capacity:1}
 const friend={nickname:' 土豆 ',phone:'13800000001'}
@@ -80,4 +80,41 @@ const {slug}=await createEvent({...form,capacity:3})
 await register(slug,{nickname:'西瓜',phone:'13800000009'})
 await register(slug,{nickname:'西瓜二',phone:'13800000009'})
 expect((await getEvent(slug)).registeredCount).toBe(2)
+})
+
+describe('昵称按共享的 normalizeNickname 处理',()=>{
+const signup=async(nickname:string,capacity=3)=>{
+const {slug}=await createEvent({...form,capacity})
+return {slug,result:register(slug,{nickname,phone:friend.phone})}
+}
+it.each(['土豆\n','\n土豆','\t土豆','土豆\r\n','土\n豆','土\u2028豆','土豆\u2029','\u0001土豆','土\u009f豆'])('首尾或中间有换行、控制字符 %j：不能用的字符',async nickname=>{
+const {slug,result}=await signup(nickname)
+await expect(result).rejects.toEqual({code:'VALIDATION_FAILED',fields:{nickname:'NICKNAME_INVALID_CHAR'}})
+expect((await getEvent(slug)).registeredCount).toBe(0)
+})
+it.each(['','   ','　','\u200b\u200b','\u200d','\ufe0f',' \u2800 '])('空或只有空白、看不见的字符 %j：请填写昵称',async nickname=>{
+await expect((await signup(nickname)).result).rejects.toEqual({code:'VALIDATION_FAILED',fields:{nickname:'NICKNAME_REQUIRED'}})
+})
+it('看不见的字符被去掉、首尾空白被去掉后入库和判重',async()=>{
+const {slug,result}=await signup(' 　土\u200b豆\ufeff 　')
+expect((await result).registration.nickname).toBe('土豆')
+await expect(register(slug,{nickname:'土\u00ad豆',phone:'13800000002'})).rejects.toEqual({code:'VALIDATION_FAILED',fields:{nickname:'NICKNAME_TAKEN'}})
+expect((await register(slug,{nickname:'土\u200d豆',phone:'13800000002'})).registration.nickname).toBe('土\u200d豆')
+})
+it('长度按清理后的字数算：12 个可以，13 个太长',async()=>{
+const {slug,result}=await signup('一二三四五六\u200b七八九十甲乙')
+expect(Array.from((await result).registration.nickname)).toHaveLength(12)
+await expect(register(slug,{nickname:'一二三四五六七八九十甲乙丙',phone:'13800000002'})).rejects.toEqual({code:'VALIDATION_FAILED',fields:{nickname:'NICKNAME_TOO_LONG'}})
+})
+it('昵称只报最先命中的一个原因，同时带上手机号的原因',async()=>{
+const {result}=await signup('一二三四五六七八九十甲乙丙\n')
+await expect(result).rejects.toMatchObject({fields:{nickname:'NICKNAME_INVALID_CHAR'}})
+const {slug}=await createEvent(form)
+await expect(register(slug,{nickname:' ',phone:'1'})).rejects.toEqual({code:'VALIDATION_FAILED',fields:{nickname:'NICKNAME_REQUIRED',phone:'PHONE_INVALID'}})
+})
+it('含 NUL 是请求格式错误，孤立代理项换成替换字符',async()=>{
+await expect((await signup('土\u0000豆')).result).rejects.toEqual({code:'BAD_REQUEST'})
+expect((await (await signup('土\ud800豆')).result).registration.nickname).toBe('土\ufffd豆')
+expect((await (await signup('🎾球友')).result).registration.nickname).toBe('🎾球友')
+})
 })

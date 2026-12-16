@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import {ref} from 'vue'
-import type {GetEventResponse} from '../../../shared/contract.ts'
+import type {FieldErrors,GetEventResponse} from '../../../shared/contract.ts'
 import {api,failure} from '../api'
-import {message,type SignupErrors} from '../forms'
+import {message} from '../forms'
 import {saveRegistration} from '../storage'
 // refresh 由页面重新读取活动：joined 是报上了；full、started 是没报上，读不到最新状态时返回 false。
 const props=defineProps<{event:GetEventResponse;disabled?:boolean;refresh:(outcome:'joined'|'full'|'started')=>Promise<boolean>}>()
 const nickname=ref(''),phone=ref('')
 const busy=ref(false),failed=ref(false),composing=ref(false)
-const fields=ref<SignupErrors>({})
+const fields=ref<FieldErrors>({})
 // 单行输入框会悄悄去掉粘贴内容里的换行。记下粘贴后的原文，输入框里的字没再改动时提交原文，
 // 让接口判断能不能用，免得去掉换行后直接报上名。
 let pasting:string|undefined
@@ -33,14 +33,15 @@ failed.value=false
 fields.value={}
 busy.value=true
 try{
-const input={nickname:(pasted?.shown===nickname.value?pasted.raw:nickname.value).trim(),phone:phone.value.trim()}
+// 昵称原样提交：首尾空白、看不见的字符都由接口按共享规则处理，前端不先改。
+const input={nickname:pasted?.shown===nickname.value?pasted.raw:nickname.value,phone:phone.value.trim()}
 const {registration,registrationToken}=await api.register(props.event.slug,input)
 saveRegistration(props.event.slug,{id:registration.id,nickname:registration.nickname,token:registrationToken})
 await props.refresh('joined')
 }catch(error){
 const reason=failure(error)
 if(reason?.code==='VALIDATION_FAILED'){
-fields.value=reason.fields
+fields.value={...reason.fields}
 }else if(reason?.code==='EVENT_FULL'||reason?.code==='EVENT_STARTED')failed.value=!await props.refresh(reason.code==='EVENT_FULL'?'full':'started')
 else failed.value=true
 }finally{busy.value=false}

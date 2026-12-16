@@ -1,5 +1,5 @@
-import {LIMITS,PHONE_PATTERN,type ApiError,type FormatErrors,type CreateEventResponse,type GetEventResponse,type RegisterRequest,type RegisterResponse,type StoredCredentials,type OrganizerRegistration} from '../../../shared/contract.ts'
-import {NICKNAME_INVALID_CHAR,type CreateInput,type SignupFormatErrors} from '../forms'
+import {LIMITS,PHONE_PATTERN,normalizeNickname,type ApiError,type FormatErrors,type CreateEventResponse,type GetEventResponse,type RegisterRequest,type RegisterResponse,type StoredCredentials,type OrganizerRegistration} from '../../../shared/contract.ts'
+import type {CreateInput} from '../forms'
 
 function random(size=32){
 return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(size)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
@@ -32,20 +32,24 @@ async function delay(){
 await new Promise(resolve=>setTimeout(resolve,500))
 if(navigator.onLine===false)throw new TypeError()
 }
-function fail(error:ApiError|{code:'VALIDATION_FAILED';fields:SignupFormatErrors}):never{throw error}
+function fail(error:ApiError):never{throw error}
 function find(slug:string,writing=false){
 const activity=events.get(slug)
 if(!activity)fail({code:'EVENT_NOT_FOUND'})
 if(writing && Date.parse(activity.details.startAt)<=Date.now())fail({code:'EVENT_STARTED'})
 return activity
 }
-function check(errors:SignupFormatErrors){
+function check(errors:FormatErrors){
 if(Object.keys(errors).length)fail({code:'VALIDATION_FAILED',fields:errors})
 }
-function text(value:string){
+// 和接口一样：缺少算空串，类型不对或含 NUL 是请求格式错误，孤立代理项换成替换字符。
+function raw(value:string){
 if(value==null)return ''
-if(typeof value!=='string')fail({code:'BAD_REQUEST'})
-return value.trim()
+if(typeof value!=='string'||value.includes('\u0000'))fail({code:'BAD_REQUEST'})
+return value.toWellFormed()
+}
+function text(value:string){
+return raw(value).trim()
 }
 function checkObject(value:unknown){
 if(!value||typeof value!=='object'||Array.isArray(value))fail({code:'BAD_REQUEST'})
@@ -87,11 +91,10 @@ await delay()
 checkObject(input)
 const activity=find(slug,true)
 if(activity.people.size>=activity.details.capacity)fail({code:'EVENT_FULL'})
-const nickname=text(input.nickname),phone=text(input.phone)
-const fields:SignupFormatErrors={}
-if(!nickname)fields.nickname='NICKNAME_REQUIRED'
-// 只为模拟这个原因：去掉首尾空白后还有换行或控制字符。真正的规则等共享契约给出后照它来。
-else if(/\p{Cc}/u.test(nickname))fields.nickname=NICKNAME_INVALID_CHAR
+// 昵称不预先去首尾空白，交给共享的 normalizeNickname，和接口同一套规则。
+const {value:nickname,error}=normalizeNickname(raw(input.nickname)),phone=text(input.phone)
+const fields:FormatErrors={}
+if(error)fields.nickname=error
 else if(Array.from(nickname).length>LIMITS.nicknameMax)fields.nickname='NICKNAME_TOO_LONG'
 if(!PHONE_PATTERN.test(phone))fields.phone='PHONE_INVALID'
 check(fields)
