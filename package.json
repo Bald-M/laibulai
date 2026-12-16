@@ -12,7 +12,7 @@
     "seed": "npm run seed --workspace server",
     "dev": "concurrently --kill-others \"npm run dev --workspace server\" \"npm run dev --workspace web\"",
     "dev:mock": "npm run dev:mock --workspace web",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && npm run typecheck --workspaces --if-present",
     "test": "npm run typecheck && node --test shared/contract.test.mjs && npm test --workspaces --if-present"
   },
   "devDependencies": {
