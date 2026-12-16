@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import {onMounted,useTemplateRef,onBeforeUnmount} from 'vue'
-defineProps<{remove:boolean;nickname:string;busy:boolean;failed:boolean}>()
-defineEmits<{dismiss:[];confirm:[]}>()
 const sheet=useTemplateRef<HTMLDialogElement>('sheet')
+const props=defineProps<{remove:boolean;nickname:string;busy:boolean;failed:boolean}>()
+const emit=defineEmits<{dismiss:[];confirm:[]}>()
+let leaving=false
 onMounted(()=>sheet.value?.showModal())
-onBeforeUnmount(()=>sheet.value?.close())
+onBeforeUnmount(()=>{leaving=true;sheet.value?.close()})
+// 连按两次 Esc（或两次返回手势）浏览器会跳过 cancel 直接关掉弹层。
+// 提交中重新打开，结果出来时还看得到；其余情况告诉页面弹层已经关了。
+function closed(){
+if(leaving)return
+if(props.busy)sheet.value?.showModal()
+else emit('dismiss')
+}
 </script>
 <template>
-<dialog ref="sheet" aria-labelledby="confirmation" @cancel.prevent="!busy&&$emit('dismiss')" @click.self="!busy&&$emit('dismiss')">
+<dialog ref="sheet" aria-labelledby="confirmation" @close="closed" @cancel.prevent="!busy&&$emit('dismiss')" @click.self="!busy&&$emit('dismiss')">
 <div class="panel">
 <h2 id="confirmation">{{remove?'移除“'+nickname+'”？':'取消报名？'}}</h2>
 <p class="muted">{{remove?'移除后名额空出来，对方可以重新报名。':'取消后名额空出来，可能马上被别人报走。'}}</p>

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import {expect,it,describe} from 'vitest'
+import {nextTick} from 'vue'
 import {mount} from '@vue/test-utils'
 import EventSeats from '../src/components/EventSeats.vue'
 import EventSummary from '../src/components/EventSummary.vue'
@@ -127,6 +128,31 @@ expect(alert.text()).toBe(message)
 expect(alert.element.nextElementSibling).toBe(sheet.findAll('button')[0]!.element)
 expect(sheet.findAll('button')[0]!.element.disabled).toBe(false)
 sheet.unmount()
+})
+it('弹层被浏览器直接关掉（连按两次 Esc）时通知页面，之后可以重新打开',async()=>{
+const sheet=mount(ConfirmSheet,{props,attachTo:document.body})
+sheet.get('dialog').element.close()
+await nextTick()
+expect(sheet.emitted('dismiss')).toHaveLength(1)
+sheet.unmount()
+})
+it('提交中被浏览器直接关掉：弹层重新打开，不通知关闭，失败提示还看得到',async()=>{
+const sheet=mount(ConfirmSheet,{props:{...props,busy:true},attachTo:document.body})
+sheet.get('dialog').element.close()
+await nextTick()
+expect(sheet.get('dialog').element.open).toBe(true)
+expect(sheet.emitted('dismiss')).toBeUndefined()
+await sheet.setProps({busy:false,failed:true})
+expect(sheet.get('[role=alert]').text()).toBe('没移除成，再试一次')
+expect(sheet.findAll('button')[0]!.element.disabled).toBe(false)
+sheet.unmount()
+})
+it('页面关掉弹层（卸载）时不会重新打开，也不多发通知',()=>{
+const sheet=mount(ConfirmSheet,{props:{...props,busy:true},attachTo:document.body})
+const dialog=sheet.get('dialog').element
+sheet.unmount()
+expect(dialog.open).toBe(false)
+expect(sheet.emitted('dismiss')).toBeUndefined()
 })
 it('点遮罩或按返回键关闭，点面板里面不关',async()=>{
 const sheet=mount(ConfirmSheet,{props,attachTo:document.body})
