@@ -28,17 +28,36 @@ const jsonObject: RequestHandler = (req, res, next) => {
   })
 }
 
+const ROUTES = {
+  events: '/api/events',
+  event: '/api/events/:slug',
+  registrations: '/api/events/:slug/registrations',
+  registration: '/api/events/:slug/registrations/:id',
+} as const
 // 只记录注册过的路由模板，异常字段和实际请求路径都可能含敏感数据。
-const API_ROUTES = new Set([
-  '/api/events', '/api/events/:slug', '/api/events/:slug/registrations', '/api/events/:slug/registrations/:id',
-])
+const API_ROUTES = new Set<string>(Object.values(ROUTES))
+
+function sqliteErrorCode(cause: unknown) {
+  // node:sqlite 把两个字段直接写在 Error 上。只读自有数据属性，避免调用异常对象的 getter。
+  if (!(cause instanceof Error) || Object.getOwnPropertyDescriptor(cause, 'code')?.value !== 'ERR_SQLITE_ERROR') {
+    return undefined
+  }
+  const value: unknown = Object.getOwnPropertyDescriptor(cause, 'errcode')?.value
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffff) {
+    return value
+  }
+}
 
 const handleError: ErrorRequestHandler = (cause, req, res, _next) => {
   const error: ApiError = cause instanceof ApiFailure ? cause.error :
     { code: cause instanceof URIError ? 'BAD_REQUEST' : 'INTERNAL' }
   if (error.code === 'INTERNAL') {
     const route = req.route?.path
-    console.error(JSON.stringify({ code: 'API_INTERNAL', route: API_ROUTES.has(route) ? route : '/api' }))
+    console.error(JSON.stringify({
+      code: 'API_INTERNAL',
+      route: API_ROUTES.has(route) ? route : '/api',
+      errcode: sqliteErrorCode(cause),
+    }))
   }
   res.status(ERROR_STATUS[error.code]).json({ error })
 }
@@ -51,16 +70,16 @@ export function createApp(db: DatabaseSync, dist = fileURLToPath(new URL('../../
     res.set('Cache-Control', 'no-store')
     next()
   })
-  app.post('/api/events', jsonObject, (req, res) => {
+  app.post(ROUTES.events, jsonObject, (req, res) => {
     res.status(201).json(createEvent(db, req.body))
   })
-  app.get('/api/events/:slug', (req, res) => {
+  app.get(ROUTES.event, (req, res) => {
     res.json(getEvent(db, req.params.slug, credentials(req)))
   })
-  app.post<{ slug: string }>('/api/events/:slug/registrations', jsonObject, (req, res) => {
+  app.post<{ slug: string }>(ROUTES.registrations, jsonObject, (req, res) => {
     res.status(201).json(register(db, req.params.slug, req.body))
   })
-  app.delete('/api/events/:slug/registrations/:id', (req, res) => {
+  app.delete(ROUTES.registration, (req, res) => {
     deleteRegistration(db, req.params.slug, req.params.id, credentials(req))
     res.status(204).end()
   })

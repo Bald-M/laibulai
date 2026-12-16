@@ -63,7 +63,7 @@
 2. 含 U+0001–U+001F、U+007F–U+009F、U+2028 或 U+2029 时返回 `NICKNAME_INVALID_CHAR`，包括出现在首尾的换行或制表符。
 3. 删除所有位置的 U+00AD、U+034F、U+061C、U+115F、U+1160、U+3164、U+FFA0、U+180E、U+200B、U+200C、U+200E、U+200F、U+202A–U+202E、U+2060–U+2064、U+2066–U+206F、U+FEFF、U+FFF9–U+FFFB。仅删除列出的码位，保留 U+2065、U+200D、U+FE00–U+FE0F、U+E0100–U+E01EF、U+20E3、U+1F3FB–U+1F3FF 和 U+E0020–U+E007F。
 4. 调用 `trim()` 去掉首尾空白。
-5. 空串或只含空白、U+2800 和 Unicode 默认忽略码位（`Default_Ignorable_Code_Point`）的任意组合时返回 `NICKNAME_REQUIRED`。该属性仅用于判空，删除范围仍以第 3 步为准。
+5. 空串或只含空白、U+2800 和 Unicode 默认忽略码位（`Default_Ignorable_Code_Point`）的任意组合时返回 `NICKNAME_REQUIRED`。默认忽略码位的范围以服务端运行时的 Unicode 版本为准。该属性仅用于判空，删除范围仍以第 3 步为准。
 6. 用 `Array.from` 统计清理后的码位数，超过 12 返回 `NICKNAME_TOO_LONG`。
 7. 以清理结果入库、判重和返回，区分大小写，不做额外规范化。
 
