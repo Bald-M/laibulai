@@ -14,6 +14,8 @@ npm test
 
 根目录的 `npm test` 先检查共享契约和工作区类型，再运行共享常量测试及各工作区测试。接口测试使用临时数据库。
 
+指向 `main` 的 PR 和推送到 `main` 的提交会由 GitHub Actions（`.github/workflows/ci.yml`）自动运行 `npm ci`、`npm test`、`npm run lint --workspace web`、`npm run build` 和空白检查。
+
 ## Node.js 版本与开发依赖
 
 根包的 `engines.node` 保留运行下限 `>=22.18.0`，在该版本上，后端无需额外参数就能直接运行项目里的 TypeScript 文件。
