@@ -132,7 +132,7 @@ test('非 API 页面 500 只记录固定分类，响应不含错误详情', t =>
   assert.equal(result.stderr, '{"code":"PAGE_INTERNAL"}\n')
 })
 
-test('缺表、异常对象含敏感字段和连接已关闭时，完整 stderr 只含 API 分类和路由模板', t => {
+test('API 错误日志只含分类、路由模板和可选的整数错误编号', t => {
   const directory = temporaryDirectory(t)
   const appUrl = new URL('../src/app.ts', import.meta.url)
   const result = runNode(directory, ['--input-type=module', '-e', `
@@ -156,10 +156,12 @@ test('缺表、异常对象含敏感字段和连接已关闭时，完整 stderr 
     }
     try {
       await check('')
-      db.prepare = () => {
-        throw Object.assign(new Error(body), { name: 'private-name', code: 'private-code', headers, body })
+      for (const errcode of ['13800000001', 1.5, { phone: '13800000001' }]) {
+        db.prepare = () => {
+          throw Object.assign(new Error(body), { name: 'private-name', code: 'private-code', headers, body, errcode })
+        }
+        await check('/registrations', { method: 'POST', body })
       }
-      await check('/registrations', { method: 'POST', body })
       db.close()
       await check('/registrations/private-id', { method: 'DELETE' })
     } finally {
@@ -170,8 +172,8 @@ test('缺表、异常对象含敏感字段和连接已关闭时，完整 stderr 
   assert.equal(result.status, 0, result.stderr)
   assert.doesNotMatch(result.stderr, /13800000001|private-|fake-owner|fake-member|nickname|phone|Token|stack/)
   assert.equal(result.stderr, [
-    '{"code":"API_INTERNAL","route":"/api/events/:slug"}',
-    '{"code":"API_INTERNAL","route":"/api/events/:slug/registrations"}',
+    '{"code":"API_INTERNAL","route":"/api/events/:slug","errcode":1}',
+    ...Array(3).fill('{"code":"API_INTERNAL","route":"/api/events/:slug/registrations"}'),
     '{"code":"API_INTERNAL","route":"/api/events/:slug/registrations/:id"}',
     '',
   ].join('\n'))

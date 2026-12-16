@@ -182,6 +182,47 @@ test('报名表有触发器时明确拒绝迁移，保留完整旧库和触发�
   assert.deepEqual(backups(directory), [])
 })
 
+test('其他表上的触发器引用报名表时，改名失败回滚并保留迁移前备份', t => {
+  const { directory, db, path } = versionOne(t)
+  db.exec(`CREATE TRIGGER check_roster AFTER INSERT ON events
+    BEGIN SELECT count(*) FROM registrations; END`)
+  const before = snapshot(db)
+  db.close()
+  assert.throws(() => openDatabase(directory), /check_roster/)
+  assert.deepEqual(readSnapshot(path), before)
+  const copies = backups(directory)
+  assert.equal(copies.length, 1)
+  assert.deepEqual(readSnapshot(join(directory, copies[0])), before)
+})
+
+for (const [title, setup, change, expected] of [
+  ['版本 0 新增表', fixture, 'CREATE TABLE untouched (id INTEGER)', /版本 0.*已有对象/],
+  ['版本 1 新增报名表触发器', versionOne,
+    'CREATE TRIGGER custom AFTER INSERT ON registrations BEGIN SELECT 1; END', /registrations.*触发器/],
+]) {
+  test(`预检后其他连接为${title}，取得写锁后仍须拒绝且不备份`, t => {
+    const { directory, db } = setup(t)
+    const exec = DatabaseSync.prototype.exec
+    const state = () => ({
+      version: db.prepare('PRAGMA user_version').get().user_version,
+      schema: db.prepare('SELECT name, sql FROM sqlite_schema ORDER BY name').all(),
+    })
+    // 在只读预检结束、写事务开始前，让另一连接提交结构变更，不靠延时碰运气。
+    let afterChange
+    t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql === 'BEGIN IMMEDIATE' && !afterChange) {
+        exec.call(db, change)
+        afterChange = state()
+      }
+      return exec.call(this, sql)
+    })
+    assert.throws(() => openDatabase(directory), expected)
+    assert.ok(afterChange)
+    assert.deepEqual(state(), afterChange)
+    assert.deepEqual(backups(directory), [])
+  })
+}
+
 test('预检和备份读取均允许等待写锁释放', t => {
   const { directory, db } = versionOne(t)
   db.close()

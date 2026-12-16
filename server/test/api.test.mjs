@@ -377,15 +377,29 @@ test('超限、非 JSON 媒体类型和非法路径编码仅返回 BAD_REQUEST�
   assert.deepEqual(log.mock.calls[0].arguments, ['{"code":"API_INTERNAL","route":"/api/events/:slug"}'])
 })
 
+test('建活动失败时仅记录路由模板和错误分类、数据库错误编号', async t => {
+  const { create, db } = await fixture(t)
+  const log = t.mock.method(console, 'error', () => {})
+  db.exec('PRAGMA query_only = ON')
+  failure(await create({}, 500), 'INTERNAL')
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ['{"code":"API_INTERNAL","route":"/api/events","errcode":8}'],
+  ])
+})
+
 test('同文案的触发器错误和其他唯一约束都不能误报昵称重复', async t => {
   const { create, register, db } = await fixture(t)
   const { slug } = await create()
-  t.mock.method(console, 'error', () => {})
+  const log = t.mock.method(console, 'error', () => {})
   db.exec("CREATE TRIGGER fail BEFORE INSERT ON registrations BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: registrations.event_id, registrations.nickname'); END")
   failure(await register(slug, guest, 500), 'INTERNAL')
   db.exec('DROP TRIGGER fail; CREATE UNIQUE INDEX single_event ON registrations(event_id)')
   await register(slug)
   failure(await register(slug, { ...guest, nickname: '星' }, 500), 'INTERNAL')
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ['{"code":"API_INTERNAL","route":"/api/events/:slug/registrations","errcode":1811}'],
+    ['{"code":"API_INTERNAL","route":"/api/events/:slug/registrations","errcode":2067}'],
+  ])
 })
 
 test('昵称先拒绝控制字符，再判空和计长，字段类型优先且格式错误聚合', async t => {
