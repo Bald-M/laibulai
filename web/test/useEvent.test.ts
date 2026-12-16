@@ -4,7 +4,7 @@ import {flushPromises} from '@vue/test-utils'
 import {useEvent} from '../src/useEvent'
 import {api} from '../src/api'
 import {identity,saveOrganizer,saveRegistration} from '../src/storage'
-import {publicEvent,token} from './helpers'
+import {publicEvent,token,breakStorage} from './helpers'
 
 vi.mock('../src/api',async original=>({...await original<typeof import('../src/api')>(),api:{getEvent:vi.fn()}}))
 const getEvent=vi.mocked(api.getEvent)
@@ -64,4 +64,32 @@ getEvent.mockRejectedValueOnce(new TypeError())
 useEvent('demo')
 await flushPromises()
 expect(identity('demo').registration).toEqual(registration)
+})
+it('操作后的刷新：读到才替换，读不到保留原来的活动，不回到骨架屏',async()=>{
+getEvent.mockResolvedValue(publicEvent(5))
+const {event,status,refresh}=useEvent('demo')
+await flushPromises()
+getEvent.mockRejectedValueOnce(new TypeError())
+const failed=refresh()
+expect(event.value?.registeredCount).toBe(5)
+expect(await failed).toBe(false)
+expect(event.value?.registeredCount).toBe(5)
+expect(status.value).toBe('loading')
+getEvent.mockRejectedValueOnce({code:'EVENT_NOT_FOUND'})
+expect(await refresh()).toBe(false)
+expect(event.value?.registeredCount).toBe(5)
+getEvent.mockResolvedValue(publicEvent(6))
+expect(await refresh()).toBe(true)
+expect(event.value?.registeredCount).toBe(6)
+})
+it('清本地报名时存储写不进去，读取照常成功',async()=>{
+saveRegistration('demo',registration)
+const restore=breakStorage()
+getEvent.mockResolvedValue(publicEvent(5,{},null))
+const {event,status}=useEvent('demo')
+await flushPromises()
+expect(event.value?.slug).toBe('demo')
+expect(status.value).toBe('loading')
+expect(identity('demo')).toEqual({})
+restore()
 })

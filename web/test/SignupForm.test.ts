@@ -3,17 +3,18 @@ import {beforeEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 import SignupForm from '../src/components/SignupForm.vue'
 import {api} from '../src/api'
-import {identity} from '../src/storage'
-import {publicEvent,pending,token} from './helpers'
+import {identity,unsaved} from '../src/storage'
+import {publicEvent,pending,token,breakStorage} from './helpers'
 import type {RegisterResponse} from '../../shared/contract.ts'
 
 vi.mock('../src/api',async original=>({...await original<typeof import('../src/api')>(),api:{register:vi.fn()}}))
 const register=vi.mocked(api.register)
 const result:RegisterResponse={registration:{id:'r9',nickname:'西瓜',registeredAt:'2029-12-01T00:00:00.000Z'},registrationToken:token}
-beforeEach(()=>{localStorage.clear();register.mockReset()})
+const refresh=vi.fn<(outcome:'joined'|'full'|'started')=>Promise<boolean>>()
+beforeEach(()=>{localStorage.clear();register.mockReset();refresh.mockReset().mockResolvedValue(true)})
 
 async function filled(nickname=' 西瓜 ',phone=' 13800000009 '){
-const form=mount(SignupForm,{props:{event:publicEvent()}})
+const form=mount(SignupForm,{props:{event:publicEvent(),refresh}})
 await form.get('[name=nickname]').setValue(nickname)
 await form.get('[name=phone]').setValue(phone)
 return form
@@ -21,7 +22,7 @@ return form
 const button=(form:Awaited<ReturnType<typeof filled>>)=>form.get('button')
 
 it('手机号弹数字键盘，下面常驻说明',()=>{
-const form=mount(SignupForm,{props:{event:publicEvent()}})
+const form=mount(SignupForm,{props:{event:publicEvent(),refresh}})
 const phone=form.get('[name=phone]')
 expect(phone.attributes()).toMatchObject({type:'tel',inputmode:'numeric'})
 expect(form.text()).toContain('只有发起人能看到')
@@ -35,7 +36,7 @@ await flushPromises()
 expect(register).toHaveBeenCalledWith('demo',{nickname:'西瓜',phone:'13800000009'})
 expect(identity('demo')).toEqual({registration:{id:'r9',nickname:'西瓜',token}})
 expect(localStorage.getItem('laibulai:event:demo')).not.toContain('13800000009')
-expect(form.emitted('refresh')).toEqual([[false]])
+expect(refresh.mock.calls).toEqual([['joined']])
 })
 it('提交中按钮不可点、文字变化，连点只提交一次',async()=>{
 const request=pending<RegisterResponse>()
@@ -63,7 +64,7 @@ register.mockRejectedValueOnce({code:'VALIDATION_FAILED',fields:{nickname:'NICKN
 await form.trigger('submit')
 await flushPromises()
 expect(form.findAll('[role=alert]').map(alert=>alert.text())).toEqual(['这个昵称已经有人用了，换一个'])
-expect(form.emitted('refresh')).toBeUndefined()
+expect(refresh).not.toHaveBeenCalled()
 expect(identity('demo')).toEqual({})
 })
 it.each([['NICKNAME_REQUIRED','请填写昵称'],['NICKNAME_TOO_LONG','昵称最多 12 字']] as const)('昵称 %s 的提示',async(code,message)=>{
@@ -82,13 +83,58 @@ expect(form.findAll('[role=alert]')).toHaveLength(2)
 await form.get('[name=phone]').setValue('1')
 expect(form.findAll('[role=alert]').map(alert=>alert.text())).toEqual(['请填写昵称'])
 })
-it.each([['EVENT_FULL',true],['EVENT_STARTED',false]] as const)('%s 时不显示失败提示，通知页面刷新',async(code,full)=>{
+it.each([['EVENT_FULL','full'],['EVENT_STARTED','started']] as const)('%s 时不显示失败提示，通知页面刷新',async(code,outcome)=>{
 register.mockRejectedValue({code})
 const form=await filled()
 await form.trigger('submit')
 await flushPromises()
-expect(form.emitted('refresh')).toEqual([[full]])
+expect(refresh.mock.calls).toEqual([[outcome]])
 expect(form.find('[role=alert]').exists()).toBe(false)
+})
+it.each(['EVENT_FULL','EVENT_STARTED'] as const)('%s 但页面没读到最新状态：按没报上提示，内容保留，可以再点',async code=>{
+register.mockRejectedValue({code})
+refresh.mockResolvedValue(false)
+const form=await filled('西瓜','13800000009')
+await form.trigger('submit')
+await flushPromises()
+expect(form.get('[role=alert]').text()).toBe('没报上，再试一次')
+expect(button(form).element.disabled).toBe(false)
+expect(form.get<HTMLInputElement>('[name=nickname]').element.value).toBe('西瓜')
+})
+it('页面重新读取期间按钮保持提交中，不能再点',async()=>{
+register.mockResolvedValue(result)
+const reading=pending<boolean>()
+refresh.mockReturnValue(reading.promise)
+const form=await filled()
+await form.trigger('submit')
+await flushPromises()
+expect(button(form).text()).toBe('正在报名…')
+await form.trigger('submit')
+expect(register).toHaveBeenCalledTimes(1)
+reading.resolve(true)
+await flushPromises()
+expect(button(form).text()).toBe('我来')
+})
+it('页面要求停用时按钮不可点，提交也不发请求',async()=>{
+const form=await filled()
+await form.setProps({disabled:true})
+expect(button(form).element.disabled).toBe(true)
+await form.trigger('submit')
+expect(register).not.toHaveBeenCalled()
+})
+it('报上了但浏览器存不下身份：不当成失败，只报一次，照常通知页面，当前页面里身份仍然有效',async()=>{
+const restore=breakStorage()
+register.mockResolvedValue(result)
+const form=await filled()
+await form.trigger('submit')
+await flushPromises()
+expect(form.find('[role=alert]').exists()).toBe(false)
+expect(register).toHaveBeenCalledTimes(1)
+expect(refresh.mock.calls).toEqual([['joined']])
+expect(identity('demo')).toEqual({registration:{id:'r9',nickname:'西瓜',token}})
+expect(unsaved('demo')).toEqual({organizer:false,registration:true})
+expect(localStorage.getItem('laibulai:event:demo')).toBeNull()
+restore()
 })
 it.each([['断网',new TypeError()],['服务出错',{code:'INTERNAL'}],['活动不见了',{code:'EVENT_NOT_FOUND'}]])('%s：按钮上方提示，按钮恢复，已填内容保留',async(_,error)=>{
 register.mockRejectedValueOnce(error)
@@ -102,7 +148,7 @@ expect(button(form).text()).toBe('我来')
 expect(button(form).element.disabled).toBe(false)
 expect(form.get<HTMLInputElement>('[name=nickname]').element.value).toBe('西瓜')
 expect(form.get<HTMLInputElement>('[name=phone]').element.value).toBe('13800000009')
-expect(form.emitted('refresh')).toBeUndefined()
+expect(refresh).not.toHaveBeenCalled()
 })
 it('改动输入或再次提交时上一次的失败提示消失',async()=>{
 register.mockRejectedValueOnce(new TypeError())
@@ -161,7 +207,7 @@ expect(alert.text()).toBe('昵称里有不能用的字符')
 expect([alert.element.previousElementSibling,alert.classes()]).toEqual(place)
 expect(alert.element.previousElementSibling).toBe(form.get('[name=nickname]').element)
 expect(form.get('[name=nickname]').attributes('aria-invalid')).toBe('true')
-expect(form.emitted('refresh')).toBeUndefined()
+expect(refresh).not.toHaveBeenCalled()
 expect(identity('demo')).toEqual({})
 expect(form.text()).not.toContain('没报上')
 expect(form.get('button').text()).toBe('我来')
@@ -228,7 +274,7 @@ register.mockResolvedValue({...result,registration:{...result.registration,nickn
 await form.trigger('submit')
 await flushPromises()
 expect(register).toHaveBeenLastCalledWith('demo',{nickname:'土豆丝',phone:'13800000009'})
-expect(form.emitted('refresh')).toEqual([[false]])
+expect(refresh.mock.calls).toEqual([['joined']])
 expect(identity('demo').registration?.nickname).toBe('土豆丝')
 })
 it('粘贴的内容没被输入框改动时，就按看到的提交',async()=>{

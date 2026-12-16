@@ -1,8 +1,13 @@
+import {reactive} from 'vue'
 import type {StoredCredentials} from '../../shared/contract.ts'
 type Signup=NonNullable<StoredCredentials['registration']>
 function key(slug:string){return 'laibulai:event:'+slug}
 
-export function identity(slug:string):StoredCredentials{
+// 写不进 localStorage 时（浏览器禁止本地存储，或者存满了），凭证留在内存里：
+// 页面没关、没刷新之前身份照常有效；organizer、registration 标出哪一种没存下，页面据此提醒。
+const unsavedSlugs=reactive<Record<string,{credentials:StoredCredentials;organizer:boolean;registration:boolean}>>({})
+
+function stored(slug:string):StoredCredentials{
 const credentials:StoredCredentials={}
 try{
 const data=JSON.parse(localStorage.getItem(key(slug))??'{}')
@@ -16,18 +21,37 @@ credentials.registration={id:item.id,nickname:item.nickname,token:item.token}
 }
 return credentials
 }
+export function identity(slug:string):StoredCredentials{
+const kept=unsavedSlugs[slug]?.credentials
+if(!kept)return stored(slug)
+return {...kept,...(kept.registration&&{registration:{...kept.registration}})}
+}
+export function unsaved(slug:string){
+const kept=unsavedSlugs[slug]
+return {organizer:!!kept?.organizer,registration:!!kept?.registration}
+}
+function write(slug:string,credentials:StoredCredentials,lost:{organizer?:boolean;registration?:boolean}){
+try{
+localStorage.setItem(key(slug),JSON.stringify(credentials))
+delete unsavedSlugs[slug]
+return true
+}catch{
+unsavedSlugs[slug]={credentials,...unsaved(slug),...lost}
+return false
+}
+}
 
+// 三个写入都返回是否存进了浏览器；没存下也不抛错，接口已经成功的操作不能因此当成失败。
 export function saveOrganizer(slug:string,organizerToken:string){
-localStorage.setItem(key(slug),JSON.stringify({...identity(slug),organizerToken}))
+return write(slug,{...identity(slug),organizerToken},{organizer:true})
 }
 export function saveRegistration(slug:string,{id,nickname,token}:Signup){
-localStorage.setItem(key(slug),JSON.stringify({...identity(slug),registration:{id,nickname,token}}))
+return write(slug,{...identity(slug),registration:{id,nickname,token}},{registration:true})
 }
 export function forgetRegistration(slug:string,previous:Signup){
 const current=identity(slug)
 // 等待响应时另一标签页可能已经重新报名。
-if(current.registration?.id===previous.id && current.registration.token===previous.token){
+if(current.registration?.id!==previous.id || current.registration.token!==previous.token)return true
 delete current.registration
-localStorage.setItem(key(slug),JSON.stringify(current))
-}
+return write(slug,current,{registration:false})
 }

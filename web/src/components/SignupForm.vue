@@ -4,8 +4,8 @@ import type {GetEventResponse} from '../../../shared/contract.ts'
 import {api,failure} from '../api'
 import {message,type SignupErrors} from '../forms'
 import {saveRegistration} from '../storage'
-const props=defineProps<{event:GetEventResponse}>()
-const emit=defineEmits<{refresh:[full:boolean]}>()
+// refresh 由页面重新读取活动：joined 是报上了；full、started 是没报上，读不到最新状态时返回 false。
+const props=defineProps<{event:GetEventResponse;disabled?:boolean;refresh:(outcome:'joined'|'full'|'started')=>Promise<boolean>}>()
 const nickname=ref(''),phone=ref('')
 const busy=ref(false),failed=ref(false),composing=ref(false)
 const fields=ref<SignupErrors>({})
@@ -28,7 +28,7 @@ pasting=undefined
 delete fields.value.nickname
 }
 async function submit(){
-if(busy.value||composing.value)return
+if(busy.value||composing.value||props.disabled)return
 failed.value=false
 fields.value={}
 busy.value=true
@@ -36,12 +36,12 @@ try{
 const input={nickname:(pasted?.shown===nickname.value?pasted.raw:nickname.value).trim(),phone:phone.value.trim()}
 const {registration,registrationToken}=await api.register(props.event.slug,input)
 saveRegistration(props.event.slug,{id:registration.id,nickname:registration.nickname,token:registrationToken})
-emit('refresh',false)
+await props.refresh('joined')
 }catch(error){
 const reason=failure(error)
 if(reason?.code==='VALIDATION_FAILED'){
 fields.value=reason.fields
-}else if(reason?.code==='EVENT_FULL'||reason?.code==='EVENT_STARTED')emit('refresh',reason.code==='EVENT_FULL')
+}else if(reason?.code==='EVENT_FULL'||reason?.code==='EVENT_STARTED')failed.value=!await props.refresh(reason.code==='EVENT_FULL'?'full':'started')
 else failed.value=true
 }finally{busy.value=false}
 }
@@ -59,6 +59,6 @@ else failed.value=true
 <span v-if="fields.phone" class="error" role="alert">{{message(fields.phone)}}</span>
 <small>只有发起人能看到</small>
 </label>
-<div><p v-if="failed" role="alert" class="error">没报上，再试一次</p><button :disabled="busy">{{busy?'正在报名…':'我来'}}</button></div>
+<div><p v-if="failed" role="alert" class="error">没报上，再试一次</p><button :disabled="busy||disabled">{{busy?'正在报名…':'我来'}}</button></div>
 </form>
 </template>
