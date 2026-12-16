@@ -35,9 +35,15 @@ function registrationTable(name: 'registrations' | 'registrations_v2') {
 
 // 主连接已持有写锁。另一连接读取同一份已提交数据，包含尚未写回主文件的 WAL。
 function backupVersionOne(path: string, directory: string) {
+  // 写锁保证没有其他迁移正在生成备份。只清理上次中断留下的普通文件。
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (entry.isFile() && /^laibulai-v1-.+\.db\.partial/.test(entry.name)) {
+      fs.unlinkSync(join(directory, entry.name))
+    }
+  }
   const destination = join(directory, `laibulai-v1-${randomUUID()}.db`)
   const temporary = destination + '.partial'
-  const reader = new DatabaseSync(path, { readOnly: true })
+  const reader = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
   try {
     const file = fs.openSync(temporary, 'wx', 0o600)
     try {
@@ -81,9 +87,6 @@ function supportedVersion(db: DatabaseSync) {
   if (version !== 0 && version !== 1 && version !== 2) {
     throw new Error(`不支持数据库版本 ${version}，当前最高支持版本 2，请检查程序版本`)
   }
-  if (version === 0 && db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
-    throw new Error('数据库版本 0 但已有对象，拒绝初始化')
-  }
   return version
 }
 
@@ -92,7 +95,7 @@ export function openDatabase(directory = process.env.DATA_DIR || fileURLToPath(n
   const path = join(directory, 'laibulai.db')
   // 读写连接关闭时可能把 WAL 写回主文件。先只读排除未知版本，拿锁后再复查。
   if (fs.existsSync(path)) {
-    const reader = new DatabaseSync(path, { readOnly: true })
+    const reader = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
     try {
       supportedVersion(reader)
     } finally {
@@ -106,6 +109,9 @@ export function openDatabase(directory = process.env.DATA_DIR || fileURLToPath(n
       const version = supportedVersion(db)
       if (version === 2) return
       if (version === 0) {
+        if (db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
+          throw new Error('数据库版本 0 但已有对象，拒绝初始化')
+        }
         db.exec(CREATE_EVENTS)
         db.exec(registrationTable('registrations'))
       } else {
