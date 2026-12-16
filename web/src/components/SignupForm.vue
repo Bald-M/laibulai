@@ -1,21 +1,39 @@
 <script setup lang="ts">
 import {ref} from 'vue'
-import type {FieldErrors,GetEventResponse} from '../../../shared/contract.ts'
+import type {GetEventResponse} from '../../../shared/contract.ts'
 import {api,failure} from '../api'
-import {message} from '../forms'
+import {message,type SignupErrors} from '../forms'
 import {saveRegistration} from '../storage'
 const props=defineProps<{event:GetEventResponse}>()
 const emit=defineEmits<{refresh:[full:boolean]}>()
 const nickname=ref(''),phone=ref('')
 const busy=ref(false),failed=ref(false),composing=ref(false)
-const fields=ref<FieldErrors>({})
+const fields=ref<SignupErrors>({})
+// 单行输入框会悄悄去掉粘贴内容里的换行。记下粘贴后的原文，输入框里的字没再改动时提交原文，
+// 让接口判断能不能用，免得去掉换行后直接报上名。
+let pasting:string|undefined
+let pasted:{raw:string;shown:string}|undefined
+function paste(event:ClipboardEvent){
+const input=event.target as HTMLInputElement
+const start=input.selectionStart??input.value.length,end=input.selectionEnd??start
+const appended=pasted?.shown===input.value&&start===input.value.length
+const before=appended?pasted!.raw:input.value.slice(0,start)
+pasting=before+(event.clipboardData?.getData('text')??'')+input.value.slice(end)
+}
+function typed(event:Event){
+const shown=(event.target as HTMLInputElement).value
+const raw=(event as InputEvent).inputType==='insertFromPaste'?pasting:undefined
+pasted=raw!==undefined&&raw!==shown?{raw,shown}:undefined
+pasting=undefined
+delete fields.value.nickname
+}
 async function submit(){
 if(busy.value||composing.value)return
 failed.value=false
 fields.value={}
 busy.value=true
 try{
-const input={nickname:nickname.value.trim(),phone:phone.value.trim()}
+const input={nickname:(pasted?.shown===nickname.value?pasted.raw:nickname.value).trim(),phone:phone.value.trim()}
 const {registration,registrationToken}=await api.register(props.event.slug,input)
 saveRegistration(props.event.slug,{id:registration.id,nickname:registration.nickname,token:registrationToken})
 emit('refresh',false)
@@ -32,7 +50,7 @@ else failed.value=true
 <form class="card form" autocomplete="off" novalidate @submit.prevent="submit" @input="failed=false">
 <label class="field">
 <span class="label">昵称</span>
-<input v-model="nickname" required name="nickname" placeholder="你的昵称" :disabled="busy" :aria-invalid="!!fields.nickname" @compositionstart="composing=true;delete fields.nickname" @compositionend="composing=false" @input="delete fields.nickname">
+<input v-model="nickname" required name="nickname" placeholder="你的昵称" :disabled="busy" :aria-invalid="!!fields.nickname" @compositionstart="composing=true;delete fields.nickname" @compositionend="composing=false" @paste="paste" @input="typed">
 <span v-if="fields.nickname" class="error" role="alert">{{message(fields.nickname)}}</span>
 </label>
 <label class="field">

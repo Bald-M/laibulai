@@ -1,5 +1,5 @@
 import {LIMITS,PHONE_PATTERN,type ApiError,type FormatErrors,type CreateEventResponse,type GetEventResponse,type RegisterRequest,type RegisterResponse,type StoredCredentials,type OrganizerRegistration} from '../../../shared/contract.ts'
-import type { CreateInput } from '../forms'
+import {NICKNAME_INVALID_CHAR,type CreateInput,type SignupFormatErrors} from '../forms'
 
 function random(size=32){
 return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(size)))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
@@ -32,14 +32,14 @@ async function delay(){
 await new Promise(resolve=>setTimeout(resolve,500))
 if(navigator.onLine===false)throw new TypeError()
 }
-function fail(error:ApiError):never{throw error}
+function fail(error:ApiError|{code:'VALIDATION_FAILED';fields:SignupFormatErrors}):never{throw error}
 function find(slug:string,writing=false){
 const activity=events.get(slug)
 if(!activity)fail({code:'EVENT_NOT_FOUND'})
 if(writing && Date.parse(activity.details.startAt)<=Date.now())fail({code:'EVENT_STARTED'})
 return activity
 }
-function check(errors:FormatErrors){
+function check(errors:SignupFormatErrors){
 if(Object.keys(errors).length)fail({code:'VALIDATION_FAILED',fields:errors})
 }
 function text(value:string){
@@ -88,8 +88,10 @@ checkObject(input)
 const activity=find(slug,true)
 if(activity.people.size>=activity.details.capacity)fail({code:'EVENT_FULL'})
 const nickname=text(input.nickname),phone=text(input.phone)
-const fields:FormatErrors={}
+const fields:SignupFormatErrors={}
 if(!nickname)fields.nickname='NICKNAME_REQUIRED'
+// 只为模拟这个原因：去掉首尾空白后还有换行或控制字符。真正的规则等共享契约给出后照它来。
+else if(/\p{Cc}/u.test(nickname))fields.nickname=NICKNAME_INVALID_CHAR
 else if(Array.from(nickname).length>LIMITS.nicknameMax)fields.nickname='NICKNAME_TOO_LONG'
 if(!PHONE_PATTERN.test(phone))fields.phone='PHONE_INVALID'
 check(fields)

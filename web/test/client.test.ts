@@ -60,3 +60,18 @@ await expect(getEvent('demo')).rejects.toThrow(TypeError)
 respond(eventBody('13800000001'))
 await expect(getEvent('demo')).rejects.toThrow(TypeError)
 })
+it.each([{nickname:'NICKNAME_INVALID_CHAR'},{nickname:'NICKNAME_INVALID_CHAR',phone:'PHONE_INVALID'}])('报名时认得昵称含不能用的字符 %j',async fields=>{
+const error={code:'VALIDATION_FAILED',fields}
+respond({error},400)
+await expect(register('demo',input)).rejects.toEqual(error)
+})
+it('昵称原文原样放进请求体，换行不丢',async()=>{
+const fetch=respond({error:{code:'VALIDATION_FAILED',fields:{nickname:'NICKNAME_INVALID_CHAR'}}},400)
+await register('demo',{nickname:'土\n豆',phone:'13800000001'}).catch(()=>{})
+expect(JSON.parse(fetch.mock.calls[0]![1].body).nickname).toBe('土\n豆')
+})
+it.each([[{nickname:'NICKNAME_INVALID_CHAR'},400],[{phone:'NICKNAME_INVALID_CHAR'},400],[{nickname:'NICKNAME_INVALID_CHAR'},409]] as const)('这个原因只能出现在报名的昵称上 %j %i',async(fields,status)=>{
+respond({error:{code:'VALIDATION_FAILED',fields}},status)
+const call=status===400&&'nickname' in fields?createEvent({title:'局',capacity:8,startAt:'',location:'馆'}):register('demo',input)
+await expect(call).rejects.toThrow(TypeError)
+})
