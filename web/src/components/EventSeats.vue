@@ -12,7 +12,7 @@ const names=computed(()=>props.event.registrations.map(item=>item.nickname+(item
 <div class="seats" aria-hidden="true"><span v-for="(person,i) in seats" :key="i" :class="{taken:person,mine:person&&person.id===event.viewer.registrationId}">{{person?Array.from(person.nickname)[0]:''}}</span></div>
 <small v-if="event.capacity>24">还有 {{event.capacity-24}} 个</small>
 <small v-if="!event.viewer.isOrganizer&&names">{{names}}</small>
-<p v-if="event.viewer.isOrganizer&&!event.registeredCount" class="muted">还没有人报名，把链接发给朋友吧。</p>
+<p v-if="event.viewer.isOrganizer&&!event.started&&!event.registeredCount" class="muted">还没有人报名，把链接发给朋友吧。</p>
 </section>
 </template>
 <style scoped>

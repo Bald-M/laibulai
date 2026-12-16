@@ -22,7 +22,8 @@ const target=ref<Person>()
 const busy=ref(false),failed=ref(false)
 // 操作已经成功、但没读到最新名单：页面保留原来的内容，读到之前所有操作都不可点。
 // unconfirmed：移除别人被拒绝后没能重新读到活动，暂时不知道还是不是发起人。
-const stale=ref<'register'|'cancel'|'remove'|'unconfirmed'>()
+const stale=ref<'register'|'cancel'|'remove'|'unconfirmed'|'cancelDenied'>()
+const deniedRegistration=ref<string>()
 const reading=ref(false)
 // 报名请求还没回来时不让移除，取消或移除还没回来时不让报名：两个操作不同时进行。
 const joining=ref(false)
@@ -39,6 +40,7 @@ target.value=person
 failed.value=false
 }
 async function succeeded(operation:'register'|'cancel'|'remove'){
+if(operation==='register'||target.value?.id===deniedRegistration.value)deniedRegistration.value=undefined
 target.value=undefined
 fullNotice.value=false
 stale.value=await refresh()?undefined:operation
@@ -51,7 +53,6 @@ if(await refresh())stale.value=undefined
 reading.value=false
 }
 async function signedUp(outcome:'joined'|'full'|'started'|'existing'){
-try{
 if(outcome==='joined'){
 await succeeded('register')
 return true
@@ -60,12 +61,8 @@ if(!await refresh())return false
 if(outcome==='existing')return true
 // 报满之后又有人退出：读到的活动还有空位，就按没报上提示，让用户再点一次。
 const full=event.value?.capacity===event.value?.registeredCount
-fullNotice.value=outcome==='full'&&full
+fullNotice.value=outcome==='full'&&full&&!mine.value
 return outcome!=='full'||full||!!mine.value
-}finally{
-// 刷新后表单可能已经被换掉，收不到它“已结束”的通知，这里自己复位。
-joining.value=false
-}
 }
 async function confirm(){
 if(busy.value||joining.value||stale.value||!target.value||!event.value)return
@@ -84,17 +81,24 @@ if(own && credentials.registration?.id===id)forgetRegistration(slug,credentials.
 await succeeded(own?'cancel':'remove')
 }catch(error){
 const code=failure(error)?.code
-if(code==='FORBIDDEN'&&!own){
+if(code==='FORBIDDEN'){
+target.value=undefined
+if(own){
+// 先撤下自己的报名标记，凭证是否清理仍由重读结果决定，不影响发起人身份。
+deniedRegistration.value=id
+const updated={...event.value}
+updated.viewer={...viewer,registrationId:null}
+event.value=updated
+if(!await refresh())stale.value='cancelDenied'
+return
+}
 // 移除别人被拒绝：马上关掉弹层，把手机号、名单和管理入口从页面上拿掉，只留公开视角能看到的内容。
 // 之后只重新读取；读到仍是发起人才恢复，要移除得重新点一次，不自动重发。
 event.value=publicView(event.value)
-target.value=undefined
 if(!await refresh())stale.value='unconfirmed'
 return
 }
-// 本人取消被拒时仍需重读，但不能把凭证失效当作取消成功。
-const rejectedId=code==='FORBIDDEN'&&own?id:undefined
-const latest=(code==='EVENT_STARTED'||code==='FORBIDDEN')&&await refresh(rejectedId)?event.value:undefined
+const latest=code==='EVENT_STARTED'&&await refresh()?event.value:undefined
 const allowed=latest&&!latest.started&&latest.registrations.some(person=>person.id===id)&&(latest.viewer.registrationId===id||(!own&&latest.viewer.isOrganizer))
 if(latest&&!allowed)target.value=undefined
 else failed.value=true
@@ -107,6 +111,10 @@ else failed.value=true
 <NoticeCard v-if="event.viewer.isOrganizer&&unsaved(slug).organizer" class="forgotten">活动建好了，但这个浏览器没记住你是发起人。刷新或关掉页面后，就看不到手机号，也移除不了人。</NoticeCard>
 <EventSummary :event="event"/>
 <EventSeats :event="event"/>
+<div v-if="deniedRegistration&&!mine&&!event.started" class="stack">
+<NoticeCard>{{event.viewer.isOrganizer?'这个浏览器认不出你的报名了，要取消请在名单里移除。':'这个浏览器认不出你的报名了，要取消请找发起人。'}}</NoticeCard>
+<button v-if="stale==='cancelDenied'" :disabled="reading" @click="retry">重新加载</button>
+</div>
 <div v-if="stale==='register'||stale==='cancel'" class="stack">
 <NoticeCard>{{done[stale]}}</NoticeCard>
 <button :disabled="reading" @click="retry">重新加载</button>
