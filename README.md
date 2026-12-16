@@ -34,6 +34,8 @@ npm start
 
 默认数据库为 `data/laibulai.db`。备份时先停止服务，再复制整个 `data/` 目录（自定义目录时复制整个 `DATA_DIR`）。用 `DATA_DIR` 更改数据目录时，载入示例和启动服务要使用同一目录。端口可通过 `PORT` 调整。局域网 HTTP 是明文传输，只用编造的数据。
 
+从版本 1 升级到版本 2 时，程序会在数据目录中自动保存迁移前的备份 `laibulai-v1-*.db`。确认迁移无误且不再需要回滚后，可以删除这些备份。
+
 开发时，`npm run dev` 同时运行两个工作区的 `dev` 脚本。只开发页面时可用 `npm run dev:mock` 启动前端的内存示例模式。
 
 详见[架构和分步计划](docs/architecture.md)与[接口约定](docs/api.md)。开发规则见 [CLAUDE.md](CLAUDE.md) 和 [docs/rules/](docs/rules/)。

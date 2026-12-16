@@ -10,9 +10,12 @@ const examples = [
 const db = openDatabase()
 try {
   const snippets = transaction(db, () => {
+    // 事务内按删掉的活动编号清理报名，避免重建时复用编号带入旧名单。
+    const removeEvent = db.prepare('DELETE FROM events WHERE slug = ? RETURNING id')
+    const removeRegistrations = db.prepare('DELETE FROM registrations WHERE event_id = ?')
     for (const { slug } of examples) {
-      db.prepare('DELETE FROM registrations WHERE event_id = (SELECT id FROM events WHERE slug = ?)').run(slug)
-      db.prepare('DELETE FROM events WHERE slug = ?').run(slug)
+      const removed = removeEvent.get(slug)
+      if (removed) removeRegistrations.run(removed.id)
     }
 
     const now = Date.now()

@@ -296,6 +296,8 @@ test('重复载入只重置四个示例，换发凭证；中途失败回滚', as
   const old = seed()
   await register('demo-empty')
   const current = seed()
+  assert.equal(db.prepare(`SELECT count(*) AS n FROM registrations r
+    LEFT JOIN events e ON e.id = r.event_id WHERE e.id IS NULL`).get().n, 0)
   const open = await read('demo-open', organizer(current))
   assert.ok(open.registeredCount > 0 && open.registeredCount < open.capacity)
   assert.equal(open.viewer.isOrganizer, true)
