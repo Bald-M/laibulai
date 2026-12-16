@@ -42,6 +42,15 @@ await seats.setProps({event:publicEvent(2)})
 expect(seats.findAll('li').map(tag=>tag.text())).toEqual(['土豆','番茄'])
 expect(seats.find('.mine').exists()).toBe(false)
 })
+it('超宽昵称各保留一个完整标签，自己的标记不丢失',()=>{
+const event=publicEvent(3,{},'r2')
+const dash='\u2e3b'.repeat(12),ligature='\ufdfd'.repeat(12)
+event.registrations[0]!.nickname=dash
+event.registrations[1]!.nickname=ligature
+const list=mount(EventSeats,{props:{event}}).get('ul')
+expect(list.findAll('li').map(tag=>tag.text())).toEqual([dash,ligature+'（你）','玉米'])
+expect(list.get('li.mine').text()).toBe(ligature+'（你）')
+})
 it('公开标签只展示昵称，不带手机号或操作入口',()=>{
 const event=publicEvent(2)
 // 模拟运行时多出私有字段，标签仍只取昵称。

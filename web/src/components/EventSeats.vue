@@ -27,7 +27,7 @@ const seats=computed(()=>Array.from({length:Math.min(24,props.event.capacity)},(
 .seats .taken{background:var(--ink);color:white}
 .seats .mine{background:var(--yellow);color:var(--ink)}
 .nicknames{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;padding:0;list-style:none}
-/* Chrome 下苹方全角字实测约 1.02em，稍收字距，让 430px 屏能并排两个 12 字昵称。 */
-.nicknames li{max-width:100%;padding:4px 8px;border-radius:12px;background:var(--disabled);color:var(--ink);font-size:14px;line-height:20px;font-weight:400;letter-spacing:-.02em;white-space:pre}
+/* 先按完整标签排版，单个昵称比整行还宽时才在标签内换行。 */
+.nicknames li{max-width:100%;padding:4px 8px;border-radius:12px;background:var(--disabled);color:var(--ink);font-size:14px;line-height:20px;font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere}
 .nicknames .mine{background:var(--yellow)}
 </style>
