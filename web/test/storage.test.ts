@@ -22,3 +22,11 @@ it('忽略损坏的记录',()=>{
 data.set('laibulai:event:a','{')
 expect(identity('a')).toEqual({})
 })
+it('发起人自己报名：两种凭证合并存在同一个活动下，先后顺序不影响',()=>{
+saveRegistration('a',registration)
+saveOrganizer('a','o')
+expect(identity('a')).toEqual({organizerToken:'o',registration})
+saveRegistration('a',{...registration,id:'2'})
+expect(identity('a')).toEqual({organizerToken:'o',registration:{...registration,id:'2'}})
+expect(identity('b')).toEqual({})
+})

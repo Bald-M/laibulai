@@ -34,9 +34,11 @@ failed.value=false
 busy.value=true
 const {slug,viewer}=event.value
 const credentials=identity(slug)
+// 取消自己的报名只带报名凭证，发起人也一样：不拿发起人的权限去删，免得误删别人。
+const own=target.value.id===viewer.registrationId
 try{
-await api.deleteRegistration(slug,target.value.id,viewer.isOrganizer?{organizerToken:credentials.organizerToken??''}:credentials.registration?{registration:credentials.registration}:{})
-if(!viewer.isOrganizer && credentials.registration?.id===target.value.id)forgetRegistration(slug,credentials.registration)
+await api.deleteRegistration(slug,target.value.id,!own&&viewer.isOrganizer?{organizerToken:credentials.organizerToken??''}:credentials.registration?{registration:credentials.registration}:{})
+if(own && credentials.registration?.id===target.value.id)forgetRegistration(slug,credentials.registration)
 refresh()
 }catch(error){
 const code=failure(error)?.code
@@ -59,25 +61,27 @@ if(latest.started){event.value=latest;target.value=undefined}
 <ShareLink v-if="event.viewer.isOrganizer" compact :slug="slug"/>
 <EventSummary :event="event"/>
 <EventSeats :event="event"/>
-<template v-if="event.viewer.isOrganizer">
-<ul v-if="event.registeredCount" class="card roster">
-<li v-for="person in event.registrations" :key="person.id">
-<div>{{person.nickname}}<small>{{person.phone?.replace(/^(\d{3})(\d{4})/,'$1 $2 ')}}</small></div>
-<button v-if="!event.started" @click="open(person)">移除</button>
-</li>
-</ul>
+<template v-if="event.started">
+<div v-if="mine||!event.viewer.isOrganizer" class="card row notice"><LineIcon name="calendar"/>{{mine?'你已报名，活动已开始':'活动已开始，报名结束'}}</div>
 </template>
-<div v-else-if="event.started" class="card row notice"><LineIcon name="calendar"/>{{mine?'你已报名，活动已开始':'活动已开始，报名结束'}}</div>
 <div v-else-if="mine" class="stack">
 <div class="card row notice"><LineIcon name="success"/>你已报名，昵称：{{mine.nickname}}</div>
 <button class="outline" @click="open(mine)">取消报名</button>
 </div>
-<div v-else-if="event.capacity===event.registeredCount" class="card field">
+<template v-else-if="event.capacity===event.registeredCount">
+<div v-if="fullNotice||!event.viewer.isOrganizer" class="card field">
 <p v-if="fullNotice" class="error" role="alert">刚刚报满了</p>
 <div class="row notice"><LineIcon name="people"/>已报满，不能再报名了</div>
 </div>
+</template>
 <SignupForm v-else :event="event" @refresh="refresh"/>
-<ConfirmSheet v-if="target" :remove="event.viewer.isOrganizer" :nickname="target.nickname" :busy="busy" :failed="failed" @dismiss="target=undefined" @confirm="confirm"/>
+<ul v-if="event.viewer.isOrganizer&&event.registeredCount" class="card roster">
+<li v-for="person in event.registrations" :key="person.id">
+<div>{{person.nickname}}{{person.id===event.viewer.registrationId?'（你）':''}}<small>{{person.phone?.replace(/^(\d{3})(\d{4})/,'$1 $2 ')}}</small></div>
+<button v-if="!event.started&&person.id!==event.viewer.registrationId" @click="open(person)">移除</button>
+</li>
+</ul>
+<ConfirmSheet v-if="target" :remove="target.id!==event.viewer.registrationId" :nickname="target.nickname" :busy="busy" :failed="failed" @dismiss="target=undefined" @confirm="confirm"/>
 </template>
 <LoadState v-else :status="status" @retry="reload"/>
 </template>

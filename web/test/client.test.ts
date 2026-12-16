@@ -75,3 +75,8 @@ respond({error:{code:'VALIDATION_FAILED',fields}},status)
 const call=status===400&&'nickname' in fields?createEvent({title:'局',capacity:8,startAt:'',location:'馆'}):register('demo',input)
 await expect(call).rejects.toThrow(TypeError)
 })
+it('取消自己的报名只带报名凭证，不带发起人凭证',async()=>{
+const fetch=respond(null,204)
+await deleteRegistration('demo','r9',{registration:{id:'r9',nickname:'西瓜',token:'r'.repeat(43)}})
+expect(fetch.mock.calls[0]![1].headers).toEqual({[TOKEN_HEADERS.registration]:'r'.repeat(43)})
+})
