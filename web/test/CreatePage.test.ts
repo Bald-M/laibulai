@@ -298,7 +298,9 @@ input(page,'title').element.showPicker=showPicker
 await input(page,'title').trigger('click')
 expect(showPicker).not.toHaveBeenCalled()
 await page.get('form').trigger('submit')
-await input(page,'startAt').trigger('click')
+// 提交中输入框本身不可用，浏览器不会把点击交给它。
+expect(input(page,'startAt').element.disabled).toBe(true)
+input(page,'startAt').element.click()
 expect(showPicker).not.toHaveBeenCalled()
 })
 it('没选时间时用占位的样式，选了以后去掉',async()=>{
