@@ -37,7 +37,7 @@ function registrationTable(name: 'registrations' | 'registrations_v2') {
 function backupVersionOne(path: string, directory: string) {
   // 写锁保证没有其他迁移正在生成备份。只清理上次中断留下的普通文件。
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isFile() && /^laibulai-v1-.+\.db\.partial/.test(entry.name)) {
+    if (entry.isFile() && /^laibulai-v1-.+\.db\.partial(?:-wal|-shm|-journal)?$/.test(entry.name)) {
       fs.unlinkSync(join(directory, entry.name))
     }
   }
@@ -87,17 +87,24 @@ function supportedVersion(db: DatabaseSync) {
   if (version !== 0 && version !== 1 && version !== 2) {
     throw new Error(`不支持数据库版本 ${version}，当前最高支持版本 2，请检查程序版本`)
   }
+  if (version === 0 && db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
+    throw new Error('数据库版本 0 但已有对象，拒绝初始化')
+  }
+  if (version === 1 && db.prepare(`SELECT 1 FROM sqlite_schema
+    WHERE type = 'trigger' AND tbl_name = 'registrations' COLLATE NOCASE LIMIT 1`).get()) {
+    throw new Error('registrations 表存在自定义触发器，拒绝迁移，请先核查触发器')
+  }
   return version
 }
 
 export function openDatabase(directory = process.env.DATA_DIR || fileURLToPath(new URL('../../data', import.meta.url))) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
   const path = join(directory, 'laibulai.db')
-  // 读写连接关闭时可能把 WAL 写回主文件。先只读排除未知版本，拿锁后再复查。
+  // 读写连接关闭时可能把 WAL 写回主文件。先在同一只读快照检查版本和对象，拿锁后再复查。
   if (fs.existsSync(path)) {
     const reader = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
     try {
-      supportedVersion(reader)
+      transaction(reader, () => supportedVersion(reader), 'read')
     } finally {
       reader.close()
     }
@@ -109,9 +116,6 @@ export function openDatabase(directory = process.env.DATA_DIR || fileURLToPath(n
       const version = supportedVersion(db)
       if (version === 2) return
       if (version === 0) {
-        if (db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
-          throw new Error('数据库版本 0 但已有对象，拒绝初始化')
-        }
         db.exec(CREATE_EVENTS)
         db.exec(registrationTable('registrations'))
       } else {

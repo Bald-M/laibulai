@@ -4,9 +4,9 @@ import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { createApp } from '../src/app.ts'
 import { openDatabase } from '../src/db.ts'
 
@@ -86,10 +86,8 @@ test('未设置 DATA_DIR 时数据库位于模块对应的项目目录，与启�
   const project = join(root, 'project')
   const cwd = join(root, 'other', 'cwd')
   mkdirSync(cwd, { recursive: true })
-  for (const path of ['server/src/db.ts', 'shared/contract.ts']) {
-    const target = join(project, path)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(new URL('../../' + path, import.meta.url), target)
+  for (const path of ['server/src', 'shared']) {
+    cpSync(new URL('../../' + path, import.meta.url), join(project, path), { recursive: true })
   }
   const env = { ...process.env }
   delete env.DATA_DIR
@@ -100,10 +98,17 @@ test('未设置 DATA_DIR 时数据库位于模块对应的项目目录，与启�
   assert.equal(existsSync(join(root, 'other/data')), false)
 })
 
-test('非 API 页面 500 记录错误对象，响应不含错误详情', t => {
+test('非 API 页面 500 只记录固定分类，响应不含错误详情', t => {
   const directory = temporaryDirectory(t)
   // 首页指向自身，读取时稳定触发 ELOOP，无需修改文件权限。
-  symlinkSync('index.html', join(directory, 'index.html'))
+  try {
+    symlinkSync('index.html', join(directory, 'index.html'))
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) {
+      return t.skip('当前环境不支持创建符号链接或权限不足：' + error.code)
+    }
+    throw error
+  }
   const appUrl = new URL('../src/app.ts', import.meta.url)
   const result = runNode(directory, ['--input-type=module', '-e', `
     import { createApp } from ${JSON.stringify(appUrl.href)}
@@ -113,13 +118,8 @@ test('非 API 页面 500 记录错误对象，响应不含错误详情', t => {
     const db = new DatabaseSync(':memory:')
     const server = createApp(db, process.cwd()).listen(0, '127.0.0.1')
     await once(server, 'listening')
-    const log = console.error
-    console.error = error => {
-      assert.ok(error instanceof Error)
-      log(error)
-    }
     try {
-      const response = await fetch('http://127.0.0.1:' + server.address().port + '/e/example')
+      const response = await fetch('http://127.0.0.1:' + server.address().port + '/e/private-path?token=private-query')
       assert.equal(response.status, 500)
       assert.equal(await response.text(), '')
     } finally {
@@ -128,5 +128,51 @@ test('非 API 页面 500 记录错误对象，响应不含错误详情', t => {
     }
   `], process.env)
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stderr, /ELOOP/)
+  assert.doesNotMatch(result.stderr, /private-path|private-query|index.html|ELOOP/)
+  assert.equal(result.stderr, '{"code":"PAGE_INTERNAL"}\n')
+})
+
+test('缺表、异常对象含敏感字段和连接已关闭时，完整 stderr 只含 API 分类和路由模板', t => {
+  const directory = temporaryDirectory(t)
+  const appUrl = new URL('../src/app.ts', import.meta.url)
+  const result = runNode(directory, ['--input-type=module', '-e', `
+    import { createApp } from ${JSON.stringify(appUrl.href)}
+    import { DatabaseSync } from 'node:sqlite'
+    import { once } from 'node:events'
+    import assert from 'node:assert/strict'
+    const db = new DatabaseSync(':memory:')
+    const server = createApp(db).listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const base = 'http://127.0.0.1:' + server.address().port + '/api/events/private-path'
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Organizer-Token': 'fake-owner', 'X-Registration-Token': 'fake-member',
+    }
+    const body = JSON.stringify({ nickname: 'private-body', phone: '13800000001' })
+    async function check(path, options) {
+      const response = await fetch(base + path + '?token=private-query', { headers, ...options })
+      assert.equal(response.status, 500)
+      assert.deepEqual(await response.json(), { error: { code: 'INTERNAL' } })
+    }
+    try {
+      await check('')
+      db.prepare = () => {
+        throw Object.assign(new Error(body), { name: 'private-name', code: 'private-code', headers, body })
+      }
+      await check('/registrations', { method: 'POST', body })
+      db.close()
+      await check('/registrations/private-id', { method: 'DELETE' })
+    } finally {
+      server.close()
+      if (db.isOpen) db.close()
+    }
+  `], process.env)
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(result.stderr, /13800000001|private-|fake-owner|fake-member|nickname|phone|Token|stack/)
+  assert.equal(result.stderr, [
+    '{"code":"API_INTERNAL","route":"/api/events/:slug"}',
+    '{"code":"API_INTERNAL","route":"/api/events/:slug/registrations"}',
+    '{"code":"API_INTERNAL","route":"/api/events/:slug/registrations/:id"}',
+    '',
+  ].join('\n'))
 })

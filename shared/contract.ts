@@ -23,7 +23,7 @@ export function normalizeNickname(raw: string): {
   // 保留组合表情所需的连接符和变体选择符，U+2065 也不在删除范围内。
   const invisible = /[\u00ad\u034f\u061c\u115f\u1160\u3164\uffa0\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
   const value = raw.replace(invisible, '').trim()
-  if (/^[\s\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u{e0020}-\u{e007f}\u2065\u2800]*$/u.test(value)) return { value: '', error: 'NICKNAME_REQUIRED' }
+  if (/^[\s\u2800\p{Default_Ignorable_Code_Point}]*$/u.test(value)) return { value: '', error: 'NICKNAME_REQUIRED' }
   return { value }
 }
 

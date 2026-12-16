@@ -28,10 +28,18 @@ const jsonObject: RequestHandler = (req, res, next) => {
   })
 }
 
-const handleError: ErrorRequestHandler = (cause, _req, res, _next) => {
+// 只记录注册过的路由模板，异常字段和实际请求路径都可能含敏感数据。
+const API_ROUTES = new Set([
+  '/api/events', '/api/events/:slug', '/api/events/:slug/registrations', '/api/events/:slug/registrations/:id',
+])
+
+const handleError: ErrorRequestHandler = (cause, req, res, _next) => {
   const error: ApiError = cause instanceof ApiFailure ? cause.error :
     { code: cause instanceof URIError ? 'BAD_REQUEST' : 'INTERNAL' }
-  if (error.code === 'INTERNAL') console.error(cause)
+  if (error.code === 'INTERNAL') {
+    const route = req.route?.path
+    console.error(JSON.stringify({ code: 'API_INTERNAL', route: API_ROUTES.has(route) ? route : '/api' }))
+  }
   res.status(ERROR_STATUS[error.code]).json({ error })
 }
 
@@ -64,7 +72,7 @@ export function createApp(db: DatabaseSync, dist = fileURLToPath(new URL('../../
   const pageError: ErrorRequestHandler = (cause, _req, res, _next) => {
     const status = cause.status ?? cause.statusCode
     const code = Number.isInteger(status) && status >= 400 && status < 600 ? status : 500
-    if (code >= 500) console.error(cause)
+    if (code >= 500) console.error(JSON.stringify({ code: 'PAGE_INTERNAL' }))
     if (!res.headersSent) res.status(code)
     res.end()
   }

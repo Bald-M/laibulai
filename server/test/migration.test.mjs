@@ -151,18 +151,35 @@ for (const version of [0, 3]) {
   })
 }
 
-test('超前版本仅在 WAL 中时也拒绝启动，不将 WAL 写回原文件', t => {
-  const { db, directory, path } = fixture(t)
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA user_version = 3')
-  const target = join(directory, 'offline')
-  fs.mkdirSync(target)
-  const copy = join(target, 'laibulai.db')
-  fs.copyFileSync(path, copy)
-  fs.copyFileSync(path + '-wal', copy + '-wal')
-  assert.throws(() => openDatabase(target), /版本 3.*2/)
-  for (const suffix of ['', '-wal']) {
-    assert.deepEqual(fs.readFileSync(copy + suffix), fs.readFileSync(path + suffix))
-  }
+for (const [title, sql, expected] of [
+  ['超前版本仅在 WAL 中时拒绝启动，主文件和 WAL 不变', 'PRAGMA user_version = 3', /版本 3.*2/],
+  ['版本 0 的表仅在 WAL 中时拒绝启动，主文件和 WAL 不变', 'CREATE TABLE untouched (id INTEGER)', /版本 0/],
+]) {
+  test(title, t => {
+    const { db, directory, path } = fixture(t)
+    db.exec('PRAGMA journal_mode = WAL')
+    db.exec(sql)
+    assert.ok(fs.statSync(path + '-wal').size > 0)
+    const target = join(directory, 'offline')
+    fs.mkdirSync(target)
+    const copy = join(target, 'laibulai.db')
+    fs.copyFileSync(path, copy)
+    fs.copyFileSync(path + '-wal', copy + '-wal')
+    assert.throws(() => openDatabase(target), expected)
+    for (const suffix of ['', '-wal']) {
+      assert.deepEqual(fs.readFileSync(copy + suffix), fs.readFileSync(path + suffix))
+    }
+  })
+}
+
+test('报名表有触发器时明确拒绝迁移，保留完整旧库和触发器', t => {
+  const { directory, db, path } = versionOne(t)
+  db.exec("CREATE TRIGGER custom BEFORE DELETE ON Registrations BEGIN SELECT RAISE(ABORT, 'stop'); END")
+  const before = snapshot(db)
+  db.close()
+  assert.throws(() => openDatabase(directory), /registrations.*触发器/)
+  assert.deepEqual(readSnapshot(path), before)
+  assert.deepEqual(backups(directory), [])
 })
 
 test('预检和备份读取均允许等待写锁释放', t => {
@@ -171,7 +188,7 @@ test('预检和备份读取均允许等待写锁释放', t => {
   const prepare = DatabaseSync.prototype.prepare
   const timeouts = []
   t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
-    if (!this.isTransaction && /^(PRAGMA user_version|VACUUM INTO)/i.test(sql)) {
+    if ((!timeouts.length && /^PRAGMA user_version/i.test(sql)) || /^VACUUM INTO/i.test(sql)) {
       timeouts.push(prepare.call(this, 'PRAGMA busy_timeout').get().timeout)
     }
     return prepare.call(this, sql)
@@ -182,15 +199,17 @@ test('预检和备份读取均允许等待写锁释放', t => {
 
 test('预检读到版本 0 后其他连接完成初始化，拿锁后按新版本打开', t => {
   const { directory, db } = fixture(t)
+  db.exec('PRAGMA journal_mode = WAL')
   db.close()
   const prepare = DatabaseSync.prototype.prepare
   let initialized = false
   t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
     const statement = prepare.call(this, sql)
-    if (!initialized && !this.isTransaction && /^PRAGMA user_version/i.test(sql)) {
+    if (!initialized && /^PRAGMA user_version/i.test(sql)) {
       const get = statement.get.bind(statement)
       t.mock.method(statement, 'get', () => {
         const result = get()
+        assert.ok(this.isTransaction)
         assert.equal(result.user_version, 0)
         initialized = true
         openDatabase(directory).close()
@@ -213,6 +232,7 @@ test('仅迁移 v1 时清理本目录的未完成备份和旁文件，保留完�
   const nested = 'laibulai-v1-folder.db.partial'
   fs.mkdirSync(join(directory, nested))
   const keep = ['laibulai-v1-old.db', 'other.db.partial', 'laibulai-v2-old.db.partial',
+    partial + '.notes', partial + '-wal.bak', partial + '-shm2', partial + '-journal.old',
     'laibulai-v1-old.db.notes', join(nested, partial)]
   for (const name of [...stale, ...keep]) fs.writeFileSync(join(directory, name), name)
   openDatabase(directory).close()
@@ -234,8 +254,10 @@ test('COMMIT 前表和版本已在同一事务升至 v2，失败后独立重开�
   db.close()
   const exec = DatabaseSync.prototype.exec
   const failure = new Error('模拟提交失败')
+  let writer
   t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
-    if (sql === 'COMMIT') {
+    if (sql === 'BEGIN IMMEDIATE') writer = this
+    if (sql === 'COMMIT' && this === writer) {
       assert.equal(this.isTransaction, true)
       const pending = snapshot(this)
       assert.equal(pending.version, 2)

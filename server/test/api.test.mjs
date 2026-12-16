@@ -374,10 +374,7 @@ test('超限、非 JSON 媒体类型和非法路径编码仅返回 BAD_REQUEST�
   db.close()
   failure(await read('missing', organizer('test-only-token'), 500), 'INTERNAL')
   assert.equal(log.mock.callCount(), 1)
-  const args = log.mock.calls[0].arguments
-  assert.equal(args.length, 1)
-  assert.ok(args[0] instanceof Error)
-  assert.doesNotMatch(String(args[0]), /test-only-token/)
+  assert.deepEqual(log.mock.calls[0].arguments, ['{"code":"API_INTERNAL","route":"/api/events/:slug"}'])
 })
 
 test('同文案的触发器错误和其他唯一约束都不能误报昵称重复', async t => {
@@ -427,10 +424,10 @@ test('清理后的昵称用于判重、持久化和返回，完整保留组合�
 test('不可见昵称不能占名额，保留字符仍参与有正文昵称的判重', async t => {
   const { create, register, read } = await fixture(t)
   const { slug } = await create()
-  for (const nickname of ['\u{e0100}', '\u{e0067}\u{e0062}', '\u2065', '\u2800', ' \u200d\u2065　\ufe0f\u{e0100}\u{e007f}\u2800']) {
+  for (const nickname of ['\u{e0001}', '\u180b', '\u{e0100}', '\u{e0067}\u{e0062}', '\u2065', '\u2800', ' \u200d\u2065　\ufe0f\u{e0100}\u{e007f}\u2800']) {
     failure(await register(slug, { ...guest, nickname }, 400), 'VALIDATION_FAILED', { nickname: 'NICKNAME_REQUIRED' })
   }
-  const names = ['土豆', '土豆\ufe0f', '土\u200d豆', '\u200d 土豆', '👨‍👩‍👧‍👦']
+  const names = ['土豆', '土豆\ufe0f', '土\u200d豆', '\u200d 土豆', '👨‍👩‍👧‍👦', '👍🏽', '土豆\u180b', '土豆\u{e0001}']
   for (const nickname of names) await register(slug, { ...guest, nickname })
   assert.deepEqual((await read(slug)).registrations.map(row => row.nickname), names)
 })
