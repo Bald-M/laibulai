@@ -60,3 +60,4 @@ npm start
 开发时，`npm run dev` 同时运行两个工作区的 `dev` 脚本。只开发页面时可用 `npm run dev:mock` 启动前端的内存示例模式。
 
 详见[架构和分步计划](docs/architecture.md)与[接口约定](docs/api.md)。开发规则见 [CLAUDE.md](CLAUDE.md) 和 [docs/rules/](docs/rules/)。
+CI 空白检查验证（临时） 
