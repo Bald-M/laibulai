@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import {ref} from 'vue'
+import type {FieldErrors,GetEventResponse} from '../../../shared/contract.ts'
+import {api,failure} from '../api'
+import {message} from '../forms'
+import {saveRegistration} from '../storage'
+const props=defineProps<{event:GetEventResponse}>()
+const emit=defineEmits<{refresh:[full:boolean]}>()
+const nickname=ref(''),phone=ref('')
+const busy=ref(false),failed=ref(false),composing=ref(false)
+const fields=ref<FieldErrors>({})
+async function submit(){
+if(busy.value||composing.value)return
+failed.value=false
+fields.value={}
+busy.value=true
+try{
+const input={nickname:nickname.value.trim(),phone:phone.value.trim()}
+const {registration,registrationToken}=await api.register(props.event.slug,input)
+saveRegistration(props.event.slug,{id:registration.id,nickname:registration.nickname,token:registrationToken})
+emit('refresh',false)
+}catch(error){
+const reason=failure(error)
+if(reason?.code==='VALIDATION_FAILED'){
+fields.value=reason.fields
+}else if(reason?.code==='EVENT_FULL'||reason?.code==='EVENT_STARTED')emit('refresh',reason.code==='EVENT_FULL')
+else failed.value=true
+}finally{busy.value=false}
+}
+</script>
+<template>
+<form class="card form" autocomplete="off" novalidate @submit.prevent="submit" @input="failed=false">
+<label class="field">
+<span class="label">昵称</span>
+<input v-model="nickname" required name="nickname" placeholder="你的昵称" :disabled="busy" :aria-invalid="!!fields.nickname" @compositionstart="composing=true;delete fields.nickname" @compositionend="composing=false" @input="delete fields.nickname">
+<span v-if="fields.nickname" class="error" role="alert">{{message(fields.nickname)}}</span>
+</label>
+<label class="field">
+<span class="label">手机号</span>
+<input v-model="phone" name="phone" type="tel" inputmode="numeric" autocomplete="off" placeholder="11 位手机号" required :disabled="busy" :aria-invalid="!!fields.phone" @input="delete fields.phone">
+<span v-if="fields.phone" class="error" role="alert">{{message(fields.phone)}}</span>
+<small>只有发起人能看到</small>
+</label>
+<div><p v-if="failed" role="alert" class="error">没报上，再试一次</p><button :disabled="busy">{{busy?'正在报名…':'我来'}}</button></div>
+</form>
+</template>

@@ -1,0 +1,47 @@
+import {it,expect,beforeEach,afterEach,vi} from 'vitest'
+import {createEvent,getEvent,register,deleteRegistration} from '../src/api/mock'
+const form={title:' 周六羽毛球局 ',location:' 示例场馆 ',startAt:new Date(Date.now()+86400000).toISOString(),capacity:1}
+const friend={nickname:' 土豆 ',phone:'13800000001'}
+beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout'],shouldAdvanceTime:true,advanceTimeDelta:500})})
+afterEach(()=>{vi.useRealTimers()})
+it.each([null,0,100,1.2])('名额越界或非整数 %s',async capacity=>{
+await expect(createEvent({...form,capacity})).rejects.toMatchObject({code:'VALIDATION_FAILED',fields:{capacity:Number.isInteger(capacity)?'CAPACITY_OUT_OF_RANGE':'CAPACITY_NOT_INTEGER'}})
+})
+it('数字字符串不当作名额',async()=>{
+// @ts-expect-error 模拟不符合约定的调用
+await expect(createEvent({...form,capacity:'8'})).rejects.toMatchObject({code:'BAD_REQUEST'})
+})
+it('一次返回所有格式错误',async()=>{
+await expect(createEvent({...form,title:' ',location:' ',startAt:new Date(0).toISOString()})).rejects.toMatchObject({fields:{title:'TITLE_REQUIRED',location:'LOCATION_REQUIRED',startAt:'START_AT_NOT_FUTURE'}})
+})
+it('朋友、发起人和报名人的视图隔离',async()=>{
+const {slug,organizerToken}=await createEvent(form)
+const {registration,registrationToken}=await register(slug,friend)
+expect(registration).not.toHaveProperty('phone')
+const identity={registration:{...registration,token:registrationToken}}
+expect((await getEvent(slug,identity)).viewer.registrationId).toBe(registration.id)
+expect((await getEvent(slug,{organizerToken})).registrations[0]?.phone).toBe(friend.phone)
+expect(JSON.stringify(await getEvent(slug,{organizerToken:registrationToken}))).not.toContain(friend.phone)
+await expect(deleteRegistration(slug,registration.id,{})).rejects.toMatchObject({code:'FORBIDDEN'})
+await deleteRegistration(slug,registration.id,identity)
+await deleteRegistration(slug,registration.id,{})
+expect((await getEvent(slug)).registeredCount).toBe(0)
+})
+it('报满优先于字段错误',async()=>{await expect(register('demo-full',{nickname:'',phone:''})).rejects.toMatchObject({code:'EVENT_FULL'})})
+it('开始优先于删除不存在的报名',async()=>{await expect(deleteRegistration('demo-started','missing',{})).rejects.toMatchObject({code:'EVENT_STARTED'})})
+it('格式错误先于重名',async()=>{
+const {slug}=await createEvent({...form,capacity:2})
+await register(slug,friend)
+await expect(register(slug,{...friend,phone:'1'})).rejects.toEqual({code:'VALIDATION_FAILED',fields:{phone:'PHONE_INVALID'}})
+await expect(register(slug,{...friend,nickname:'土豆'})).rejects.toMatchObject({fields:{nickname:'NICKNAME_TAKEN'}})
+})
+it('不存在',async()=>{await expect(getEvent('missing')).rejects.toMatchObject({code:'EVENT_NOT_FOUND'})})
+it.each(['','1380000000','138000000010','23800000001','1380000000a','138 0000001','1380000000１'])('手机号边界：“%s”不接受',async phone=>{
+await expect(register('demo-open',{nickname:'边界',phone})).rejects.toEqual({code:'VALIDATION_FAILED',fields:{phone:'PHONE_INVALID'}})
+})
+it('手机号边界：首尾空格去掉后接受，1 开头的 11 位都接受',async()=>{
+const {slug,organizerToken}=await createEvent({...form,capacity:2})
+await register(slug,{nickname:'甲',phone:' 13800000001 '})
+await register(slug,{nickname:'乙',phone:'10000000000'})
+expect((await getEvent(slug,{organizerToken})).registrations.map(person=>person.phone)).toEqual(['13800000001','10000000000'])
+})

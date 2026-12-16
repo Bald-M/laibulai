@@ -1,0 +1,62 @@
+import {expect,vi,afterEach,it} from 'vitest'
+import {deleteRegistration,getEvent,register,createEvent} from '../src/api/client'
+import {TOKEN_HEADERS} from '../../shared/contract.ts'
+const input={nickname:'球',phone:'13800000001'}
+function respond(body:unknown,status=200){
+const fetch=vi.fn().mockResolvedValue(status===204?new Response(null,{status}):Response.json(body,{status}))
+vi.stubGlobal('fetch',fetch)
+return fetch
+}
+afterEach(()=>{vi.unstubAllGlobals()})
+it('删除凭证只在请求头',async()=>{
+const fetch=respond(null,204)
+const organizerToken=crypto.getRandomValues(new Uint32Array(4)).join('')
+await deleteRegistration('demo','abc',{organizerToken})
+expect(fetch).toHaveBeenCalledWith('/api/events/demo/registrations/abc',expect.objectContaining({method:'DELETE',headers:{[TOKEN_HEADERS.organizer]:organizerToken}}))
+})
+it('空名额发 null 并保留字段错误',async()=>{
+const error={code:'VALIDATION_FAILED',fields:{capacity:'CAPACITY_NOT_INTEGER'}}
+const fetch=respond({error},400)
+await expect(createEvent({title:'',capacity:null,startAt:'',location:''})).rejects.toEqual(error)
+expect(JSON.parse(fetch.mock.calls[0]![1].body).capacity).toBeNull()
+})
+it.each([{},null,{registration:{},registrationToken:'bad'}])('拒绝格式不对的成功响应 %j',async body=>{
+respond(body,201)
+await expect(register('demo',input)).rejects.toThrow()
+})
+it.each([[500,{code:'EVENT_FULL'}],[400,{code:'VALIDATION_FAILED',fields:{nickname:'PHONE_INVALID'}}],[400,{code:'VALIDATION_FAILED',fields:{}}],[400,{code:'VALIDATION_FAILED',fields:{title:'TITLE_REQUIRED'}}],[409,{code:'EVENT_STARTED',fields:{}}]] as const)('异常错误响应 %s %j',async(status,error)=>{
+respond({error},status)
+await expect(register('demo',input)).rejects.toThrow()
+})
+it('区分活动不存在和请求路径不存在',async()=>{
+respond({error:{code:'NOT_FOUND'}},404)
+await expect(getEvent('demo')).rejects.toEqual({code:'NOT_FOUND'})
+})
+it('网络失败不会变成业务错误',async()=>{
+vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new TypeError()))
+await expect(getEvent('demo')).rejects.toThrow(TypeError)
+})
+function eventBody(phone?:string){
+const person={id:'r1',nickname:'土豆',registeredAt:'2029-12-01T00:00:00.000Z',...(phone===undefined?{}:{phone})}
+return {slug:'demo',title:'局',startAt:'2030-01-05T06:00:00.000Z',location:'馆',description:'',capacity:8,started:false,registeredCount:1,registrations:[person],viewer:{isOrganizer:phone!==undefined,registrationId:null}}
+}
+it('看活动带上两种凭证的请求头，不缓存',async()=>{
+const fetch=respond(eventBody())
+const registration={id:'r9',nickname:'西瓜',token:'r'.repeat(43)}
+await getEvent('demo',{organizerToken:'o'.repeat(43),registration})
+expect(fetch).toHaveBeenCalledWith('/api/events/demo',expect.objectContaining({cache:'no-store',headers:{[TOKEN_HEADERS.organizer]:'o'.repeat(43),[TOKEN_HEADERS.registration]:'r'.repeat(43)}}))
+})
+it('发起人结果里的手机号按共享规则检查',async()=>{
+respond(eventBody('13800000001'))
+await expect(getEvent('demo',{organizerToken:'o'.repeat(43)})).resolves.toMatchObject({registrations:[{phone:'13800000001'}]})
+for(const phone of ['1380000000','138000000010','23800000001','1380000000a']){
+respond(eventBody(phone))
+await expect(getEvent('demo',{organizerToken:'o'.repeat(43)})).rejects.toThrow(TypeError)
+}
+})
+it('公开结果里出现手机号，或没带发起人凭证却说是发起人，都拒绝',async()=>{
+respond({...eventBody('13800000001'),viewer:{isOrganizer:false,registrationId:null}})
+await expect(getEvent('demo')).rejects.toThrow(TypeError)
+respond(eventBody('13800000001'))
+await expect(getEvent('demo')).rejects.toThrow(TypeError)
+})
