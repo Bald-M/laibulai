@@ -14,6 +14,25 @@ const organizerToken='o'.repeat(43)
 await deleteRegistration('demo','abc',{organizerToken})
 expect(fetch).toHaveBeenCalledWith('/api/events/demo/registrations/abc',expect.objectContaining({method:'DELETE',headers:{[TOKEN_HEADERS.organizer]:organizerToken}}))
 })
+it.each([null,'{"error":','不是 JSON','{}'])('发起人移除收到 403，正文为 %j 也立即按拒绝处理',async body=>{
+const response=new Response(body,{status:403})
+vi.stubGlobal('fetch',vi.fn().mockResolvedValue(response))
+await expect(deleteRegistration('demo','r2',{organizerToken})).rejects.toEqual({code:'FORBIDDEN'})
+expect(response.bodyUsed).toBe(false)
+})
+it('移除前发起人凭证已丢失，空正文 403 也按拒绝处理',async()=>{
+vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(null,{status:403})))
+await expect(deleteRegistration('demo','r2',{organizerToken:''})).rejects.toEqual({code:'FORBIDDEN'})
+})
+it('本人取消收到空正文 403 仍按普通响应解析失败处理',async()=>{
+vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(null,{status:403})))
+await expect(deleteRegistration('demo','r2',{registration:{id:'r2',nickname:'番茄',token:registrationToken}})).rejects.toThrow(SyntaxError)
+})
+it('发起人移除断网时保留原来的网络错误',async()=>{
+const offline=new TypeError()
+vi.stubGlobal('fetch',vi.fn().mockRejectedValue(offline))
+await expect(deleteRegistration('demo','r2',{organizerToken})).rejects.toBe(offline)
+})
 it('空名额发 null 并保留字段错误',async()=>{
 const error={code:'VALIDATION_FAILED',fields:{capacity:'CAPACITY_NOT_INTEGER'}}
 const fetch=respond({error},400)

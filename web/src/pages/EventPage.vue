@@ -92,8 +92,9 @@ target.value=undefined
 if(!await refresh())stale.value='unconfirmed'
 return
 }
-// 已开始、本人取消被拒绝时按接口约定重新读取；读到的结果直接用上，免得页面停在旧的身份和名单上。
-const latest=(code==='EVENT_STARTED'||code==='FORBIDDEN')&&await refresh()?event.value:undefined
+// 本人取消被拒时仍需重读，但不能把凭证失效当作取消成功。
+const rejectedId=code==='FORBIDDEN'&&own?id:undefined
+const latest=(code==='EVENT_STARTED'||code==='FORBIDDEN')&&await refresh(rejectedId)?event.value:undefined
 const allowed=latest&&!latest.started&&latest.registrations.some(person=>person.id===id)&&(latest.viewer.registrationId===id||(!own&&latest.viewer.isOrganizer))
 if(latest&&!allowed)target.value=undefined
 else failed.value=true

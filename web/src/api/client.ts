@@ -27,8 +27,10 @@ valid(fields.nickname!=='NICKNAME_TAKEN'||Object.keys(fields).length===1)
 }else valid(fields===undefined)
 throw body.error
 }
-async function request(path:string,options:RequestInit,status:number,allowed:Field[]=[]):Promise<unknown>{
+async function request(path:string,{removing,...options}:RequestInit & {removing?:boolean},status:number,allowed:Field[]=[]):Promise<unknown>{
 const response=await fetch('/api/events'+path,{...options,cache:'no-store',redirect:'error'})
+// 移除被拒时必须立即撤下管理信息，不能等错误正文读完或解析成功。
+if(removing&&response.status===403)throw {code:'FORBIDDEN'}
 if(!response.ok)checkError(await response.json(),response.status,allowed)
 valid(response.status===status)
 if(status!==204)return response.json()
@@ -75,5 +77,6 @@ checkRegistration(data.registration,false)
 return data as unknown as RegisterResponse
 }
 export async function deleteRegistration(slug:string,id:string,identity:StoredCredentials){
-await request('/'+encodeURIComponent(slug)+'/registrations/'+encodeURIComponent(id),{method:'DELETE',headers:headers(identity)},204)
+// 发起人凭证丢失时页面仍传空串，不能靠请求头是否非空区分移除和本人取消。
+await request('/'+encodeURIComponent(slug)+'/registrations/'+encodeURIComponent(id),{method:'DELETE',headers:headers(identity),removing:'organizerToken' in identity},204)
 }
