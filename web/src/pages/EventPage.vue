@@ -21,11 +21,12 @@ type Person=PublicRegistration|OrganizerRegistration
 const target=ref<Person>()
 const busy=ref(false),failed=ref(false)
 // 操作已经成功、但没读到最新名单：页面保留原来的内容，读到之前所有操作都不可点。
-const stale=ref<'register'|'cancel'|'remove'>()
+// unconfirmed：移除别人被拒绝后没能重新读到活动，暂时不知道还是不是发起人。
+const stale=ref<'register'|'cancel'|'remove'|'unconfirmed'>()
 const reading=ref(false)
 // 报名请求还没回来时不让移除，取消或移除还没回来时不让报名：两个操作不同时进行。
 const joining=ref(false)
-const done={register:'报上了，但名单没刷新出来。',cancel:'已取消报名，但名单没刷新出来。',remove:'已移除，但名单没刷新出来。'}
+const done={register:'报上了，但名单没刷新出来。',cancel:'已取消报名，但名单没刷新出来。',remove:'已移除，但名单没刷新出来。',unconfirmed:'暂时确认不了你是不是发起人。'}
 // 提交中、报名中、等名单重新读取、读取失败还没恢复：这几种时候三个操作都不能点，也不能再开弹层。
 const blocked=computed(()=>busy.value||joining.value||reading.value||!!stale.value)
 // 发起人凭证不被接受时，页面上已经拿到的手机号不能再留着：换成公开视角能看到的内容。
@@ -50,28 +51,20 @@ if(await refresh())stale.value=undefined
 reading.value=false
 }
 async function signedUp(outcome:'joined'|'full'|'started'|'existing'){
-let continues=false
 try{
 if(outcome==='joined'){
 await succeeded('register')
 return true
 }
 if(!await refresh())return false
-if(outcome==='existing'){
-if(identity(props.slug).registration)return true
-// 这个浏览器存着的报名已经不在了（重新读取时清掉了）。表单还在就接着报名，仍算报名中；
-// 活动已经报满或开始、表单被换掉了，就到此为止，不再发报名。
-const latest=event.value
-continues=!!latest&&!latest.started&&latest.registeredCount<latest.capacity
-return continues
-}
+if(outcome==='existing')return true
 // 报满之后又有人退出：读到的活动还有空位，就按没报上提示，让用户再点一次。
 const full=event.value?.capacity===event.value?.registeredCount
 fullNotice.value=outcome==='full'&&full
 return outcome!=='full'||full||!!mine.value
 }finally{
 // 刷新后表单可能已经被换掉，收不到它“已结束”的通知，这里自己复位。
-joining.value=continues
+joining.value=false
 }
 }
 async function confirm(){
@@ -84,20 +77,22 @@ const credentials=identity(slug)
 // 取消自己的报名只带报名凭证，发起人也一样：不拿发起人的权限去删，免得误删别人。
 const own=id===viewer.registrationId
 try{
-let code:string|undefined
-// 移除别人只在页面确认是发起人时才发请求；上一次被拒绝后还没重新确认身份，就先重新读取。
-if(own||viewer.isOrganizer){
-try{
+// 移除别人只在页面确认是发起人时才发请求。
+if(!own&&!viewer.isOrganizer){target.value=undefined;return}
 await api.deleteRegistration(slug,id,own?(credentials.registration?{registration:credentials.registration}:{}):{organizerToken:credentials.organizerToken??''})
 if(own && credentials.registration?.id===id)forgetRegistration(slug,credentials.registration)
 await succeeded(own?'cancel':'remove')
+}catch(error){
+const code=failure(error)?.code
+if(code==='FORBIDDEN'&&!own){
+// 移除别人被拒绝：马上关掉弹层，把手机号、名单和管理入口从页面上拿掉，只留公开视角能看到的内容。
+// 之后只重新读取；读到仍是发起人才恢复，要移除得重新点一次，不自动重发。
+event.value=publicView(event.value)
+target.value=undefined
+if(!await refresh())stale.value='unconfirmed'
 return
-}catch(error){code=failure(error)?.code}
-}else code='FORBIDDEN'
-// 移除别人被拒绝：马上把手机号和管理操作从页面上拿掉，重新确认是发起人之后才再显示。
-// 本人取消被拒绝只和报名凭证有关，不动发起人视角。
-if(code==='FORBIDDEN'&&!own)event.value=publicView(event.value)
-// 已开始、凭证不被接受时按接口约定重新读取；读到的结果直接用上，免得页面停在旧的身份和名单上。
+}
+// 已开始、本人取消被拒绝时按接口约定重新读取；读到的结果直接用上，免得页面停在旧的身份和名单上。
 const latest=(code==='EVENT_STARTED'||code==='FORBIDDEN')&&await refresh()?event.value:undefined
 const allowed=latest&&!latest.started&&latest.registrations.some(person=>person.id===id)&&(latest.viewer.registrationId===id||(!own&&latest.viewer.isOrganizer))
 if(latest&&!allowed)target.value=undefined
@@ -111,7 +106,7 @@ else failed.value=true
 <NoticeCard v-if="event.viewer.isOrganizer&&unsaved(slug).organizer" class="forgotten">活动建好了，但这个浏览器没记住你是发起人。刷新或关掉页面后，就看不到手机号，也移除不了人。</NoticeCard>
 <EventSummary :event="event"/>
 <EventSeats :event="event"/>
-<div v-if="stale&&stale!=='remove'" class="stack">
+<div v-if="stale==='register'||stale==='cancel'" class="stack">
 <NoticeCard>{{done[stale]}}</NoticeCard>
 <button :disabled="reading" @click="retry">重新加载</button>
 </div>
@@ -130,12 +125,12 @@ else failed.value=true
 </div>
 </template>
 <SignupForm v-else :event="event" :disabled="!!stale||busy||reading" :refresh="signedUp" @busy="joining=$event"/>
-<div v-if="event.viewer.isOrganizer&&(event.registeredCount||stale==='remove')" class="stack">
-<template v-if="stale==='remove'">
-<NoticeCard>{{done.remove}}</NoticeCard>
+<div v-if="(event.viewer.isOrganizer&&event.registeredCount)||stale==='remove'||stale==='unconfirmed'" class="stack">
+<template v-if="stale==='remove'||stale==='unconfirmed'">
+<NoticeCard>{{done[stale]}}</NoticeCard>
 <button :disabled="reading" @click="retry">重新加载</button>
 </template>
-<ul v-if="event.registeredCount" class="card roster">
+<ul v-if="event.viewer.isOrganizer&&event.registeredCount" class="card roster">
 <li v-for="person in event.registrations" :key="person.id">
 <div>{{person.nickname}}{{person.id===event.viewer.registrationId?'（你）':''}}<small>{{person.phone?.replace(/^(\d{3})(\d{4})/,'$1 $2 ')}}</small></div>
 <button v-if="!event.started&&person.id!==event.viewer.registrationId" :disabled="blocked" @click="open(person)">移除</button>

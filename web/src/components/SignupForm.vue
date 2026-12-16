@@ -35,11 +35,11 @@ fields.value={}
 busy.value=true
 emit('busy',true)
 try{
-// 另一个标签页可能已经在这个活动里报过名：先重新读取，不再报一次，也不覆盖那条报名的凭证。
-// 读回来那条报名已经不在，本地记录会被清掉，接着照常报名。
+// 这个浏览器已经存着本活动的报名（比如在另一个标签页报的）：这一下只重新读取活动，不发报名，
+// 也不覆盖那条报名的凭证。读回来那条报名已经不在，本地记录会被清掉，表单还在的话下一次点击再报名。
 if(identity(props.event.slug).registration){
-if(!await props.refresh('existing')){failed.value=true;return}
-if(identity(props.event.slug).registration)return
+failed.value=!await props.refresh('existing')
+return
 }
 // 昵称原样提交：首尾空白、看不见的字符都由接口按共享规则处理，前端不先改。
 const input={nickname:pasted?.shown===nickname.value?pasted.raw:nickname.value,phone:phone.value.trim()}
