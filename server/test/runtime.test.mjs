@@ -16,12 +16,12 @@ function temporaryDirectory(t) {
   return directory
 }
 
-test('初始化数据库版本为 1，重开不降低较高版本', t => {
+test('新库直接使用版本 2，无物理外键，重开保持版本', t => {
   const directory = temporaryDirectory(t)
   const db = openDatabase(directory)
   t.after(() => { if (db.isOpen) db.close() })
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1)
-  db.exec('PRAGMA user_version = 2')
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_list(registrations)').all(), [])
   db.close()
   const reopened = openDatabase(directory)
   t.after(() => reopened.close())
