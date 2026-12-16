@@ -9,7 +9,7 @@
 - 前缀 `/api`，请求和返回都是 JSON，字段用 camelCase。
 - 时间一律用 ISO 8601 UTC 字符串，如 `2026-12-20T06:00:00.000Z`；前端按手机本地时区显示。
 - 凭证放在请求头里：发起人凭证 `X-Organizer-Token`，报名凭证 `X-Registration-Token`。不放在网址和请求体里（网址会进浏览器历史和日志）。
-- 文字字段（`title`、`location`、`description`、`nickname`、`phone`）先去掉首尾空格，再校验、入库、比较和返回；库里存的、接口返回的都是去掉首尾空格后的值。昵称是否重复，也按去掉首尾空格后的值比较。
+- 文字字段（`title`、`location`、`description`、`phone`）先去掉首尾空格，再校验、入库、比较和返回；库里存的、接口返回的都是去掉首尾空格后的值。昵称按下方“昵称处理”执行，禁止预先去掉首尾空白。
 - “字数”按 Unicode 字符数算（`Array.from(s).length`）。
 - `/api` 下所有返回都带 `Cache-Control: no-store`，浏览器和代理不缓存（返回里可能有手机号和凭证）。
 
@@ -25,7 +25,7 @@
 
 | HTTP | code | 什么时候 |
 | --- | --- | --- |
-| 400 | `BAD_REQUEST` | 请求体不是合法 JSON、不是 JSON 对象，或某个字段的类型不对，见下面的分界规则 |
+| 400 | `BAD_REQUEST` | 请求体超过 100kb、Content-Type 不是 application/json、请求体不是合法 JSON 对象、路径编码不合法，或字段类型不对，见下面的分界规则 |
 | 400 | `VALIDATION_FAILED` | 字段校验不过，见下表 |
 | 403 | `FORBIDDEN` | 取消或移除时没有带任何一个正确的凭证（没带，或带了但不对） |
 | 404 | `EVENT_NOT_FOUND` | 活动不存在（和 5xx 区分开） |
@@ -45,16 +45,31 @@
 | `location` | 必填，最多 40 字 | `LOCATION_REQUIRED`、`LOCATION_TOO_LONG` |
 | `capacity` | 1–99 的整数（JSON 数字） | `CAPACITY_NOT_INTEGER`（缺少、`null` 或小数）、`CAPACITY_OUT_OF_RANGE` |
 | `description` | 选填，最多 200 字 | `DESCRIPTION_TOO_LONG` |
-| `nickname` | 1–12 字，同一活动内不重复 | `NICKNAME_REQUIRED`、`NICKNAME_TOO_LONG`、`NICKNAME_TAKEN` |
+| `nickname` | 清理后 1–12 字，同一活动内不重复 | `NICKNAME_INVALID_CHAR`、`NICKNAME_REQUIRED`、`NICKNAME_TOO_LONG`、`NICKNAME_TAKEN` |
 | `phone` | 1 开头的 11 位数字 | `PHONE_INVALID`（空也算这个） |
 
 上表里除 `NICKNAME_TAKEN` 以外的原因都叫“格式类字段错误”：不用查库就能判断，有几个就一次全部返回。`NICKNAME_TAKEN` 要查库，只在没有任何格式类字段错误时才会返回，而且单独返回。
 
 `BAD_REQUEST` 和字段原因的分界：
 
-- 字段缺少、值为 `null`、或类型对但内容不合规则（空字符串、太长、小数、不在范围、手机号格式不对、时间写法不对）：返回字段原因（`VALIDATION_FAILED`）。正常用页面操作只会出现这一类。
+- 字段缺少、值为 `null`、或类型对但内容不合规则（空字符串、太长、小数、不在范围、手机号格式不对、时间写法不对，含 NUL 除外，见下）：返回字段原因（`VALIDATION_FAILED`）。正常用页面操作只会出现这一类。
 - 字段有值但 JSON 类型不对：文字字段（`title`、`startAt`、`location`、`description`、`nickname`、`phone`）不是字符串，或 `capacity` 不是数字（包括 `"8"` 这样的字符串）：返回 `BAD_REQUEST`。只有绕过页面直接调接口才会出现。
+- 在字段类型检查这一步，文字字段含 NUL（`\u0000`）时返回 `BAD_REQUEST`，孤立的 UTF-16 代理项替换为 U+FFFD，合法代理对保持不变。
 - 请求里多出的字段忽略，不报错。
+
+### 昵称处理
+
+1. 按上述字段类型规则处理原串。缺少或 `null` 视为空串，非字符串或含 NUL 返回 `BAD_REQUEST`，孤立代理项替换为 U+FFFD。
+2. 含 U+0001–U+001F、U+007F–U+009F、U+2028 或 U+2029 时返回 `NICKNAME_INVALID_CHAR`，包括出现在首尾的换行或制表符。
+3. 删除所有位置的 U+00AD、U+034F、U+061C、U+115F、U+1160、U+3164、U+FFA0、U+180E、U+200B、U+200C、U+200E、U+200F、U+202A–U+202E、U+2060–U+2064、U+2066–U+206F、U+FEFF、U+FFF9–U+FFFB。仅删除列出的码位，保留 U+2065、U+200D、U+FE00–U+FE0F、U+E0100–U+E01EF、U+20E3、U+1F3FB–U+1F3FF 和 U+E0020–U+E007F。
+4. 调用 `trim()` 去掉首尾空白。
+5. 空串或只含空白、U+200D、U+FE00–U+FE0F、U+E0100–U+E01EF、U+E0020–U+E007F、U+2065、U+2800 的任意组合时返回 `NICKNAME_REQUIRED`。
+6. 用 `Array.from` 统计清理后的码位数，超过 12 返回 `NICKNAME_TOO_LONG`。
+7. 以清理结果入库、判重和返回，区分大小写，不做额外规范化。
+
+第一版按清理后的实际码位判重。给“土豆”末尾加 U+FE0F，或在“土”和“豆”之间插入 U+200D，都会得到与“土豆”不同的昵称。开头是保留字符时，紧随其后的空格不在字符串首部，`trim()` 会保留这些空格。
+
+共享函数 `normalizeNickname(raw)` 处理第 2–5 步。报名检查顺序表第 5 步只返回最先命中的一个昵称格式错误，同时汇总手机号格式错误。没有格式错误才会判重。
 
 ## 建活动 `POST /api/events`
 
@@ -117,7 +132,7 @@
 
 同时有多个问题时，按这个顺序只返回第一种：
 
-0. 请求体不是合法 JSON 或不是 JSON 对象：`400 BAD_REQUEST`。请求体在读活动之前就要解析，所以排在最前面。
+0. 请求体超过 100kb、`Content-Type` 不是 `application/json`、请求体不是合法 JSON 对象或路径编码不合法时，在读取活动前返回 `400 BAD_REQUEST`。
 1. 活动不存在：`404 EVENT_NOT_FOUND`
 2. 活动已开始：`409 EVENT_STARTED`
 3. 已报满：`409 EVENT_FULL`。不管提交的昵称和手机号对不对（包括字段类型不对），都先返回这个。
