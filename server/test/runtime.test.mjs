@@ -156,9 +156,17 @@ test('API 错误日志只含分类、路由模板和可选的整数错误编号'
     }
     try {
       await check('')
-      for (const errcode of ['13800000001', 1.5, { phone: '13800000001' }]) {
+      for (const [code, errcode] of [
+        ['private-code', 8],
+        ['ERR_SQLITE_ERROR', 13800000001],
+        ['ERR_SQLITE_ERROR', -1],
+        ['ERR_SQLITE_ERROR', 0x10000],
+        ['ERR_SQLITE_ERROR', '13800000001'],
+        ['ERR_SQLITE_ERROR', 1.5],
+        ['ERR_SQLITE_ERROR', { phone: '13800000001' }],
+      ]) {
         db.prepare = () => {
-          throw Object.assign(new Error(body), { name: 'private-name', code: 'private-code', headers, body, errcode })
+          throw Object.assign(new Error(body), { name: 'private-name', code, headers, body, errcode })
         }
         await check('/registrations', { method: 'POST', body })
       }
@@ -173,7 +181,7 @@ test('API 错误日志只含分类、路由模板和可选的整数错误编号'
   assert.doesNotMatch(result.stderr, /13800000001|private-|fake-owner|fake-member|nickname|phone|Token|stack/)
   assert.equal(result.stderr, [
     '{"code":"API_INTERNAL","route":"/api/events/:slug","errcode":1}',
-    ...Array(3).fill('{"code":"API_INTERNAL","route":"/api/events/:slug/registrations"}'),
+    ...Array(7).fill('{"code":"API_INTERNAL","route":"/api/events/:slug/registrations"}'),
     '{"code":"API_INTERNAL","route":"/api/events/:slug/registrations/:id"}',
     '',
   ].join('\n'))

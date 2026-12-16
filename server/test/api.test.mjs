@@ -377,6 +377,23 @@ test('超限、非 JSON 媒体类型和非法路径编码仅返回 BAD_REQUEST�
   assert.deepEqual(log.mock.calls[0].arguments, ['{"code":"API_INTERNAL","route":"/api/events/:slug"}'])
 })
 
+for (const [title, code, errcode] of [
+  ['非数据库异常带普通整数', 'ERR_OTHER', 8],
+  ['模拟数据库异常带 11 位整数', 'ERR_SQLITE_ERROR', 13800000001],
+]) {
+  test(`${title}时，完整日志只含分类和路由模板`, async t => {
+    const { db, read } = await fixture(t)
+    const log = t.mock.method(console, 'error', () => {})
+    t.mock.method(db, 'prepare', () => {
+      throw Object.assign(new Error('private-message'), { code, errcode })
+    })
+    failure(await read('private-path', organizer('test-only-token'), 500), 'INTERNAL')
+    assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+      ['{"code":"API_INTERNAL","route":"/api/events/:slug"}'],
+    ])
+  })
+}
+
 test('建活动失败时仅记录路由模板和错误分类、数据库错误编号', async t => {
   const { create, db } = await fixture(t)
   const log = t.mock.method(console, 'error', () => {})

@@ -34,19 +34,29 @@ const ROUTES = {
   registrations: '/api/events/:slug/registrations',
   registration: '/api/events/:slug/registrations/:id',
 } as const
+// 只记录注册过的路由模板，异常字段和实际请求路径都可能含敏感数据。
 const API_ROUTES = new Set<string>(Object.values(ROUTES))
+
+function sqliteErrorCode(cause: unknown) {
+  // node:sqlite 把两个字段直接写在 Error 上。只读自有数据属性，避免调用异常对象的 getter。
+  if (!(cause instanceof Error) || Object.getOwnPropertyDescriptor(cause, 'code')?.value !== 'ERR_SQLITE_ERROR') {
+    return undefined
+  }
+  const value: unknown = Object.getOwnPropertyDescriptor(cause, 'errcode')?.value
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffff) {
+    return value
+  }
+}
 
 const handleError: ErrorRequestHandler = (cause, req, res, _next) => {
   const error: ApiError = cause instanceof ApiFailure ? cause.error :
     { code: cause instanceof URIError ? 'BAD_REQUEST' : 'INTERNAL' }
   if (error.code === 'INTERNAL') {
     const route = req.route?.path
-    // 不转换异常字段，避免将含请求内容的字符串或对象写入日志。
-    const errcode: unknown = cause?.errcode
     console.error(JSON.stringify({
       code: 'API_INTERNAL',
       route: API_ROUTES.has(route) ? route : '/api',
-      errcode: Number.isInteger(errcode) ? errcode : undefined,
+      errcode: sqliteErrorCode(cause),
     }))
   }
   res.status(ERROR_STATUS[error.code]).json({ error })
