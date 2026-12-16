@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref,computed} from 'vue'
+import {ref,computed,watch} from 'vue'
 import type {GetEventResponse,PublicEvent,PublicRegistration,OrganizerRegistration} from '../../../shared/contract.ts'
 import {identity,forgetRegistration,unsaved} from '../storage'
 import {api,failure} from '../api'
@@ -24,6 +24,13 @@ const busy=ref(false),failed=ref(false)
 // unconfirmed：移除别人被拒绝后没能重新读到活动，暂时不知道还是不是发起人。
 const stale=ref<'register'|'cancel'|'remove'|'unconfirmed'|'cancelDenied'>()
 const deniedRegistration=ref<string>()
+// 重新认出本人，或被拒的报名已离开名单时，清掉记录，避免下次取消后旧提醒又出现。
+watch(event,latest=>{
+const id=deniedRegistration.value
+if(id&&latest&&(latest.viewer.registrationId!==null||!latest.registrations.some(person=>person.id===id))){
+deniedRegistration.value=undefined
+}
+})
 const reading=ref(false)
 // 报名请求还没回来时不让移除，取消或移除还没回来时不让报名：两个操作不同时进行。
 const joining=ref(false)
