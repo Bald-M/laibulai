@@ -1,0 +1,1 @@
+{"compilerOptions":{"module":"ESNext","target":"ES2022","lib":["ES2024","DOM","DOM.Iterable"],"moduleResolution":"Bundler","strict":true,"exactOptionalPropertyTypes":true,"noUnusedLocals":true,"noUnusedParameters":true,"verbatimModuleSyntax":true,"allowImportingTsExtensions":true,"skipLibCheck":true,"types":["vite/client"]},"include":["src","test","vite.config.ts"]}

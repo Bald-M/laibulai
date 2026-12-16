@@ -1,0 +1,336 @@
+// @vitest-environment happy-dom
+import {beforeEach,expect,it,vi,describe} from 'vitest'
+import {mount,flushPromises} from '@vue/test-utils'
+import CreatePage from '../src/pages/CreatePage.vue'
+import {api} from '../src/api'
+import {identity,unsaved} from '../src/storage'
+import {organizerEvent,pending,token,breakStorage} from './helpers'
+import type {CreateEventResponse} from '../../shared/contract.ts'
+
+const push=vi.fn()
+vi.mock('vue-router',()=>({useRouter:()=>({push})}))
+vi.mock('../src/api',async original=>({...await original<typeof import('../src/api')>(),api:{createEvent:vi.fn()}}))
+const createEvent=vi.mocked(api.createEvent)
+const created={slug:'abc',organizerToken:token,event:organizerEvent(0)} as CreateEventResponse
+beforeEach(()=>{localStorage.clear();createEvent.mockReset();push.mockReset()})
+
+type Page=ReturnType<typeof mount<typeof CreatePage>>
+const input=(page:Page,name:string)=>page.get<HTMLInputElement>(`[name=${name}]`)
+const submit=(page:Page)=>page.get<HTMLButtonElement>('button:not([type=button])')
+const minus=(page:Page)=>page.get<HTMLButtonElement>('[aria-label=减少名额]')
+const plus=(page:Page)=>page.get<HTMLButtonElement>('[aria-label=增加名额]')
+async function filled(){
+const page=mount(CreatePage)
+await input(page,'title').setValue(' 周六羽毛球局 ')
+await input(page,'startAt').setValue('2030-01-05T14:00')
+await input(page,'location').setValue(' 示例体育馆 3 号场 ')
+return page
+}
+
+it('名额默认 8，开始时间用系统的日期时间选择器',()=>{
+const page=mount(CreatePage)
+expect(input(page,'capacity').element.value).toBe('8')
+expect(input(page,'startAt').attributes('type')).toBe('datetime-local')
+expect(input(page,'capacity').attributes('inputmode')).toBe('numeric')
+expect(page.text()).toContain('0/200')
+})
+it('加减名额，到 1 和 99 时对应按钮不可点',async()=>{
+const page=mount(CreatePage)
+await plus(page).trigger('click')
+expect(input(page,'capacity').element.value).toBe('9')
+await input(page,'capacity').setValue('2')
+await minus(page).trigger('click')
+expect(input(page,'capacity').element.value).toBe('1')
+expect(minus(page).element.disabled).toBe(true)
+expect(plus(page).element.disabled).toBe(false)
+await input(page,'capacity').setValue('98')
+await plus(page).trigger('click')
+expect(input(page,'capacity').element.value).toBe('99')
+expect(plus(page).element.disabled).toBe(true)
+expect(minus(page).element.disabled).toBe(false)
+})
+it.each([['0','-',true,'1'],['0','+',false,'1'],['100','+',true,'99'],['100','-',false,'99'],['','+',false,'1'],['abc','-',false,'1'],['2.7','+',false,'3']])('直接输入 %s 后点 %s',async(value,which,disabled,result)=>{
+const page=mount(CreatePage)
+await input(page,'capacity').setValue(value)
+const button=which==='+'?plus(page):minus(page)
+expect(button.element.disabled).toBe(disabled)
+if(!disabled){
+await button.trigger('click')
+expect(input(page,'capacity').element.value).toBe(result)
+}
+})
+it('说明最多 200 字，超出截掉，到 200 时字数变红',async()=>{
+const page=mount(CreatePage)
+const area=page.get<HTMLTextAreaElement>('textarea')
+await area.setValue('字'.repeat(199))
+expect(page.get('.counter').text()).toBe('199/200')
+expect(page.get('.counter').classes()).not.toContain('error')
+await area.setValue('🎾'.repeat(230))
+expect(area.element.value).toBe('🎾'.repeat(200))
+expect(page.get('.counter').text()).toBe('200/200')
+expect(page.get('.counter').classes()).toContain('error')
+})
+it('输入法组字过程中不截断，组完再截',async()=>{
+const page=mount(CreatePage)
+const area=page.get<HTMLTextAreaElement>('textarea')
+area.element.value='字'.repeat(199)+'pinyin'
+await area.trigger('input',{isComposing:true})
+expect(area.element.value).toHaveLength(205)
+await area.trigger('compositionend')
+expect(area.element.value).toHaveLength(200)
+})
+it('建成后记住发起人凭证并跳到活动已建好',async()=>{
+createEvent.mockResolvedValue(created)
+const page=await filled()
+await page.get('textarea').setValue(' 自带球拍 ')
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(createEvent).toHaveBeenCalledWith({title:'周六羽毛球局',location:'示例体育馆 3 号场',description:'自带球拍',capacity:8,startAt:new Date(2030,0,5,14).toISOString()})
+expect(identity('abc')).toEqual({organizerToken:token})
+expect(push).toHaveBeenCalledWith('/e/abc/created')
+})
+it('名额清空时提交 null，交给接口返回原因',async()=>{
+createEvent.mockRejectedValue({code:'VALIDATION_FAILED',fields:{capacity:'CAPACITY_NOT_INTEGER'}})
+const page=await filled()
+await input(page,'capacity').setValue('')
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(createEvent.mock.calls[0]![0].capacity).toBeNull()
+expect(page.get('[role=alert]').text()).toBe('请填写整数名额')
+expect(page.get('.stepper input').attributes('aria-invalid')).toBe('true')
+})
+it('校验失败：对应输入框标红、下方说明原因，没有建成',async()=>{
+createEvent.mockRejectedValue({code:'VALIDATION_FAILED',fields:{title:'TITLE_REQUIRED',startAt:'START_AT_NOT_FUTURE',location:'LOCATION_REQUIRED',capacity:'CAPACITY_OUT_OF_RANGE',description:'DESCRIPTION_TOO_LONG'}})
+const page=mount(CreatePage)
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(page.findAll('[role=alert]').map(alert=>alert.text())).toEqual(['请填写活动名称','开始时间要晚于现在','请填写地点','名额应在 1 到 99 之间','说明最多 200 字'])
+for(const name of ['title','startAt','location','capacity','description'])expect(page.get(`[name=${name}]`).attributes('aria-invalid')).toBe('true')
+expect(push).not.toHaveBeenCalled()
+expect(localStorage.length).toBe(0)
+expect(page.text()).not.toContain('没建成')
+})
+it('改动某个输入框只清掉它自己的提示',async()=>{
+createEvent.mockRejectedValue({code:'VALIDATION_FAILED',fields:{title:'TITLE_TOO_LONG',location:'LOCATION_TOO_LONG',capacity:'CAPACITY_OUT_OF_RANGE'}})
+const page=await filled()
+await page.get('form').trigger('submit')
+await flushPromises()
+await input(page,'title').setValue('短一点')
+expect(page.findAll('[role=alert]').map(alert=>alert.text())).toEqual(['地点最多 40 字','名额应在 1 到 99 之间'])
+await plus(page).trigger('click')
+expect(page.findAll('[role=alert]').map(alert=>alert.text())).toEqual(['地点最多 40 字'])
+})
+it('提交中按钮不可点、文字变化，连点只建一个活动',async()=>{
+const request=pending<CreateEventResponse>()
+createEvent.mockReturnValue(request.promise)
+const page=await filled()
+await page.get('form').trigger('submit')
+expect(submit(page).text()).toBe('正在建…')
+expect(submit(page).element.disabled).toBe(true)
+expect(input(page,'title').element.disabled).toBe(true)
+await page.get('form').trigger('submit')
+await page.get('form').trigger('submit')
+expect(createEvent).toHaveBeenCalledTimes(1)
+request.resolve(created)
+await flushPromises()
+expect(push).toHaveBeenCalledTimes(1)
+})
+it.each([['断网',new TypeError()],['服务出错',{code:'INTERNAL'}],['返回了不属于建活动的字段',{code:'VALIDATION_FAILED',fields:{nickname:'NICKNAME_REQUIRED'}}]])('%s：按钮上方提示没建成，已填内容保留，可以再点',async(_,error)=>{
+createEvent.mockRejectedValueOnce(error)
+const page=await filled()
+await page.get('form').trigger('submit')
+await flushPromises()
+const alert=page.get('[role=alert]')
+expect(alert.text()).toBe('没建成，再试一次')
+expect(alert.element.nextElementSibling).toBe(submit(page).element)
+expect(submit(page).text()).toBe('建好活动，拿链接')
+expect(submit(page).element.disabled).toBe(false)
+expect(input(page,'title').element.value).toBe(' 周六羽毛球局 ')
+expect(input(page,'startAt').element.value).toBe('2030-01-05T14:00')
+expect(push).not.toHaveBeenCalled()
+createEvent.mockResolvedValue(created)
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(push).toHaveBeenCalledWith('/e/abc/created')
+})
+it('改动输入、加减名额或再次提交时失败提示消失',async()=>{
+createEvent.mockRejectedValue(new TypeError())
+const page=await filled()
+await page.get('form').trigger('submit')
+await flushPromises()
+await input(page,'location').setValue('别处')
+expect(page.find('[role=alert]').exists()).toBe(false)
+await page.get('form').trigger('submit')
+await flushPromises()
+await plus(page).trigger('click')
+expect(page.find('[role=alert]').exists()).toBe(false)
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(page.find('[role=alert]').exists()).toBe(true)
+createEvent.mockReturnValue(pending<CreateEventResponse>().promise)
+await page.get('form').trigger('submit')
+expect(page.find('[role=alert]').exists()).toBe(false)
+})
+it('建成了但浏览器存不下身份：不提示没建成，只建一个，照常跳转，当前页面里仍是发起人',async()=>{
+const restore=breakStorage('abc')
+createEvent.mockResolvedValue(created)
+const page=await filled()
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(page.find('[role=alert]').exists()).toBe(false)
+expect(push).toHaveBeenCalledWith('/e/abc/created')
+expect(createEvent).toHaveBeenCalledTimes(1)
+expect(push).toHaveBeenCalledTimes(1)
+expect(identity('abc')).toEqual({organizerToken:token})
+expect(unsaved('abc').organizer).toBe(true)
+expect(localStorage.getItem('laibulai:event:abc')).toBeNull()
+restore()
+})
+
+describe('说明满 200 字后',()=>{
+const full='甲乙丙丁戊己庚辛壬癸'.repeat(20)
+async function typedIn(value:string,caret:number,initial=full,init:EventInit&{isComposing?:boolean}={}){
+const page=mount(CreatePage,{attachTo:document.body})
+const area=page.get<HTMLTextAreaElement>('textarea')
+await area.setValue(initial)
+area.element.value=value
+area.element.setSelectionRange(caret,caret)
+await area.trigger('input',init)
+return {page,area}
+}
+it('在中间插一个字：新字不留下，末尾的字不被吞，光标回到原处',async()=>{
+const {page,area}=await typedIn(full.slice(0,10)+'新'+full.slice(10),11)
+expect(area.element.value).toBe(full)
+expect(area.element.selectionStart).toBe(10)
+expect(page.get('.counter').text()).toBe('200/200')
+page.unmount()
+})
+it('在开头和末尾输入同样不留下',async()=>{
+const start=await typedIn('新'+full,1)
+expect(start.area.element.value).toBe(full)
+expect(start.area.element.selectionStart).toBe(0)
+const end=await typedIn(full+'新',201)
+expect(end.area.element.value).toBe(full)
+start.page.unmount();end.page.unmount()
+})
+it('选中 3 个字换成 5 个字：只留下放得下的 3 个，后面的字都在',async()=>{
+const {area}=await typedIn(full.slice(0,5)+'ABCDE'+full.slice(8),10)
+expect(area.element.value).toBe(full.slice(0,5)+'ABC'+full.slice(8))
+expect(area.element.selectionStart).toBe(8)
+})
+it('往 150 字中间粘贴 100 字：留下前 50 个，原来的后半段都在',async()=>{
+const base=full.slice(0,150),pasted='粘'.repeat(100)
+const {area}=await typedIn(base.slice(0,50)+pasted+base.slice(50),150,base)
+expect(area.element.value).toBe(base.slice(0,50)+'粘'.repeat(50)+base.slice(50))
+expect(area.element.selectionStart).toBe(100)
+})
+it('表情按一个字算，不会被截成半个',async()=>{
+const balls='🎾'.repeat(200)
+const {area}=await typedIn(balls.slice(0,6)+'🏸'+balls.slice(6),8,balls)
+expect(area.element.value).toBe(balls)
+expect(area.element.selectionStart).toBe(6)
+const almost='🎾'.repeat(199)
+const two=await typedIn(almost.slice(0,6)+'🏸🏓'+almost.slice(6),10,almost)
+expect(two.area.element.value).toBe(almost.slice(0,6)+'🏸'+almost.slice(6))
+expect(Array.from(two.area.element.value)).toHaveLength(200)
+})
+it('中文输入法组字过程中不动输入框，组完再去掉放不下的字，末尾不被吞',async()=>{
+const {page,area}=await typedIn(full.slice(0,10)+'pin'+full.slice(10),13,full,{isComposing:true})
+expect(area.element.value).toBe(full.slice(0,10)+'pin'+full.slice(10))
+expect(page.get('.counter').text()).toBe('200/200')
+area.element.value=full.slice(0,10)+'拼'+full.slice(10)
+area.element.setSelectionRange(11,11)
+await area.trigger('compositionend')
+expect(area.element.value).toBe(full)
+page.unmount()
+})
+it('没满时组字照常留下',async()=>{
+const {area}=await typedIn('自带pin',5,'自带',{isComposing:true})
+area.element.value='自带拼'
+area.element.setSelectionRange(3,3)
+await area.trigger('compositionend')
+expect(area.element.value).toBe('自带拼')
+})
+})
+it('建活动失败后第一次在说明里用输入法组字，正在组的字不被清掉',async()=>{
+createEvent.mockRejectedValueOnce(new TypeError())
+const page=await filled()
+const area=page.get<HTMLTextAreaElement>('textarea')
+await area.setValue('自带')
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(page.text()).toContain('没建成，再试一次')
+area.element.value='自带qiu'
+await area.trigger('input',{isComposing:true})
+await flushPromises()
+expect(page.text()).not.toContain('没建成，再试一次')
+expect(area.element.value).toBe('自带qiu')
+})
+
+describe('开始时间输入框',()=>{
+it('点输入框任何位置都去打开系统的日期时间选择器',async()=>{
+const page=mount(CreatePage,{attachTo:document.body})
+const field=input(page,'startAt')
+const showPicker=vi.fn()
+field.element.showPicker=showPicker
+await field.trigger('click')
+expect(showPicker).toHaveBeenCalledTimes(1)
+page.unmount()
+})
+it('浏览器没有 showPicker 或者它抛错时不影响输入',async()=>{
+const page=mount(CreatePage,{attachTo:document.body})
+const field=input(page,'startAt')
+// @ts-expect-error 模拟旧浏览器没有这个方法
+field.element.showPicker=undefined
+await field.trigger('click')
+field.element.showPicker=()=>{throw new DOMException('not allowed','NotAllowedError')}
+await field.trigger('click')
+await field.setValue('2030-01-05T14:00')
+expect(field.element.value).toBe('2030-01-05T14:00')
+page.unmount()
+})
+it('提交中（不可用）时不去打开选择器；名称、地点输入框不受影响',async()=>{
+createEvent.mockReturnValue(pending<CreateEventResponse>().promise)
+const page=await filled()
+const showPicker=vi.fn()
+input(page,'startAt').element.showPicker=showPicker
+input(page,'title').element.showPicker=showPicker
+await input(page,'title').trigger('click')
+expect(showPicker).not.toHaveBeenCalled()
+await page.get('form').trigger('submit')
+// 提交中输入框本身不可用，浏览器不会把点击交给它。
+expect(input(page,'startAt').element.disabled).toBe(true)
+input(page,'startAt').element.click()
+expect(showPicker).not.toHaveBeenCalled()
+})
+it('没选时间时用占位的样式，选了以后去掉',async()=>{
+const page=mount(CreatePage)
+expect(input(page,'startAt').classes()).toContain('empty')
+expect(input(page,'title').classes()).not.toContain('empty')
+await input(page,'startAt').setValue('2030-01-05T14:00')
+expect(input(page,'startAt').classes()).not.toContain('empty')
+await input(page,'startAt').setValue('')
+expect(input(page,'startAt').classes()).toContain('empty')
+})
+it('仍是系统的日期时间输入框，可以用键盘输入，有标签',()=>{
+const page=mount(CreatePage)
+const field=input(page,'startAt')
+expect(field.attributes('type')).toBe('datetime-local')
+expect(field.attributes('readonly')).toBeUndefined()
+expect(field.element.closest('label')!.textContent).toContain('开始时间')
+})
+})
+describe('名额加减按钮',()=>{
+it('用同一套线条图标，读屏文字还在',()=>{
+const page=mount(CreatePage)
+for(const control of [minus(page),plus(page)]){
+expect(control.find('svg').exists()).toBe(true)
+expect(control.get('svg').attributes('aria-hidden')).toBe('true')
+expect(control.get('svg').attributes('width')).toBe('20')
+expect(control.text()).toBe('')
+}
+expect(minus(page).attributes('aria-label')).toBe('减少名额')
+expect(plus(page).attributes('aria-label')).toBe('增加名额')
+expect(page.text()).toContain('1 到 99 人，报满后不能再报')
+})
+})
