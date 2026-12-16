@@ -11,8 +11,13 @@ return Array.from(value).slice(0,LIMITS.descriptionMax).join('')
 
 // 空名额用 null 表达，保留给接口返回字段错误。
 export type CreateInput=Omit<CreateEventRequest,'capacity'> & {capacity:number|null}
+// 浏览器认不出的时间（比如 5 位数年份）原样提交，由接口返回“请选择有效的开始时间”。
+function startAt(value:string){
+const date=new Date(value)
+return value&&Number.isFinite(date.getTime())?date.toISOString():value
+}
 export function createInput(form:Record<'title'|'location'|'description'|'capacity'|'startAt',string>):CreateInput{
-return {title:form.title.trim(),location:form.location.trim(),description:form.description.trim(),capacity:capacityNumber(form.capacity),startAt:form.startAt?new Date(form.startAt).toISOString():''}
+return {title:form.title.trim(),location:form.location.trim(),description:form.description.trim(),capacity:capacityNumber(form.capacity),startAt:startAt(form.startAt)}
 }
 export function localTime(value:string){
 const date=new Date(value)

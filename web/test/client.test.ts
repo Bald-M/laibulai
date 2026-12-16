@@ -22,11 +22,11 @@ expect(JSON.parse(fetch.mock.calls[0]![1].body).capacity).toBeNull()
 })
 it.each([{},null,{registration:{},registrationToken:'bad'}])('拒绝格式不对的成功响应 %j',async body=>{
 respond(body,201)
-await expect(register('demo',input)).rejects.toThrow()
+await expect(register('demo',input)).rejects.toThrow(TypeError)
 })
 it.each([[500,{code:'EVENT_FULL'}],[400,{code:'VALIDATION_FAILED',fields:{nickname:'PHONE_INVALID'}}],[400,{code:'VALIDATION_FAILED',fields:{}}],[400,{code:'VALIDATION_FAILED',fields:{title:'TITLE_REQUIRED'}}],[409,{code:'EVENT_STARTED',fields:{}}]] as const)('异常错误响应 %s %j',async(status,error)=>{
 respond({error},status)
-await expect(register('demo',input)).rejects.toThrow()
+await expect(register('demo',input)).rejects.toThrow(TypeError)
 })
 it('区分活动不存在和请求路径不存在',async()=>{
 respond({error:{code:'NOT_FOUND'}},404)

@@ -2,8 +2,9 @@ import {it,expect,beforeEach,afterEach,vi,describe} from 'vitest'
 import {createEvent,getEvent,register,deleteRegistration} from '../src/api/mock'
 const form={title:' 周六羽毛球局 ',location:' 示例场馆 ',startAt:new Date(Date.now()+86400000).toISOString(),capacity:1}
 const friend={nickname:' 土豆 ',phone:'13800000001'}
-beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout'],shouldAdvanceTime:true,advanceTimeDelta:500})})
-afterEach(()=>{vi.useRealTimers()})
+// mock 每次调用都等约 500 毫秒，测试里让它立刻继续。
+beforeEach(()=>{vi.stubGlobal('setTimeout',(done:()=>void)=>{queueMicrotask(done);return 0})})
+afterEach(()=>{vi.unstubAllGlobals()})
 it.each([null,0,100,1.2])('名额越界或非整数 %s',async capacity=>{
 await expect(createEvent({...form,capacity})).rejects.toMatchObject({code:'VALIDATION_FAILED',fields:{capacity:Number.isInteger(capacity)?'CAPACITY_OUT_OF_RANGE':'CAPACITY_NOT_INTEGER'}})
 })
@@ -117,4 +118,15 @@ await expect((await signup('土\u0000豆')).result).rejects.toEqual({code:'BAD_R
 expect((await (await signup('土\ud800豆')).result).registration.nickname).toBe('土\ufffd豆')
 expect((await (await signup('🎾球友')).result).registration.nickname).toBe('🎾球友')
 })
+})
+it('检查顺序：已开始先于已报满；报满先于字段类型不对；类型不对先于格式错误',async()=>{
+// @ts-expect-error 模拟不符合约定的调用
+await expect(register('demo-full',{nickname:1,phone:''})).rejects.toEqual({code:'EVENT_FULL'})
+// @ts-expect-error 模拟不符合约定的调用
+await expect(register('demo-open',{nickname:1,phone:''})).rejects.toEqual({code:'BAD_REQUEST'})
+const {slug}=await createEvent(form)
+await register(slug,friend)
+vi.useFakeTimers({toFake:['Date'],now:Date.now()+2*86400000})
+await expect(register(slug,{nickname:'',phone:''})).rejects.toEqual({code:'EVENT_STARTED'})
+vi.useRealTimers()
 })

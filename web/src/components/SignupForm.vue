@@ -6,6 +6,7 @@ import {message} from '../forms'
 import {saveRegistration} from '../storage'
 // refresh 由页面重新读取活动：joined 是报上了；full、started 是没报上，读不到最新状态时返回 false。
 const props=defineProps<{event:GetEventResponse;disabled?:boolean;refresh:(outcome:'joined'|'full'|'started')=>Promise<boolean>}>()
+const emit=defineEmits<{busy:[value:boolean]}>()
 const nickname=ref(''),phone=ref('')
 const busy=ref(false),failed=ref(false),composing=ref(false)
 const fields=ref<FieldErrors>({})
@@ -32,6 +33,7 @@ if(busy.value||composing.value||props.disabled)return
 failed.value=false
 fields.value={}
 busy.value=true
+emit('busy',true)
 try{
 // 昵称原样提交：首尾空白、看不见的字符都由接口按共享规则处理，前端不先改。
 const input={nickname:pasted?.shown===nickname.value?pasted.raw:nickname.value,phone:phone.value.trim()}
@@ -44,7 +46,7 @@ if(reason?.code==='VALIDATION_FAILED'){
 fields.value={...reason.fields}
 }else if(reason?.code==='EVENT_FULL'||reason?.code==='EVENT_STARTED')failed.value=!await props.refresh(reason.code==='EVENT_FULL'?'full':'started')
 else failed.value=true
-}finally{busy.value=false}
+}finally{busy.value=false;emit('busy',false)}
 }
 </script>
 <template>

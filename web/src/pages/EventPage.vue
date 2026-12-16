@@ -23,6 +23,8 @@ const busy=ref(false),failed=ref(false)
 // 操作已经成功、但没读到最新名单：页面保留原来的内容，读到之前所有操作都不可点。
 const stale=ref<'register'|'cancel'|'remove'>()
 const reading=ref(false)
+// 报名请求还没回来时不让移除，取消或移除还没回来时不让报名：两个操作不同时进行。
+const joining=ref(false)
 const done={register:'报上了，但名单没刷新出来。',cancel:'已取消报名，但名单没刷新出来。',remove:'已移除，但名单没刷新出来。'}
 function open(person:Person){
 target.value=person
@@ -41,16 +43,23 @@ if(await refresh())stale.value=undefined
 reading.value=false
 }
 async function signedUp(outcome:'joined'|'full'|'started'){
+try{
 if(outcome==='joined'){
 await succeeded('register')
 return true
 }
 if(!await refresh())return false
-fullNotice.value=outcome==='full'
-return true
+// 报满之后又有人退出：读到的活动还有空位，就按没报上提示，让用户再点一次。
+const full=event.value?.capacity===event.value?.registeredCount
+fullNotice.value=outcome==='full'&&full
+return outcome!=='full'||full||!!mine.value
+}finally{
+// 刷新后表单可能已经被换掉，收不到它“已结束”的通知，这里自己复位。
+joining.value=false
+}
 }
 async function confirm(){
-if(busy.value||stale.value||!target.value||!event.value)return
+if(busy.value||joining.value||stale.value||!target.value||!event.value)return
 failed.value=false
 busy.value=true
 const {slug,viewer}=event.value
@@ -96,7 +105,7 @@ else failed.value=true
 <div class="row notice"><LineIcon name="people"/>已报满，不能再报名了</div>
 </div>
 </template>
-<SignupForm v-else :event="event" :disabled="!!stale" :refresh="signedUp"/>
+<SignupForm v-else :event="event" :disabled="!!stale||busy" :refresh="signedUp" @busy="joining=$event"/>
 <div v-if="event.viewer.isOrganizer&&(event.registeredCount||stale==='remove')" class="stack">
 <template v-if="stale==='remove'">
 <NoticeCard>{{done.remove}}</NoticeCard>
@@ -105,7 +114,7 @@ else failed.value=true
 <ul v-if="event.registeredCount" class="card roster">
 <li v-for="person in event.registrations" :key="person.id">
 <div>{{person.nickname}}{{person.id===event.viewer.registrationId?'（你）':''}}<small>{{person.phone?.replace(/^(\d{3})(\d{4})/,'$1 $2 ')}}</small></div>
-<button v-if="!event.started&&person.id!==event.viewer.registrationId" :disabled="!!stale" @click="open(person)">移除</button>
+<button v-if="!event.started&&person.id!==event.viewer.registrationId" :disabled="!!stale||joining" @click="open(person)">移除</button>
 </li>
 </ul>
 </div>
