@@ -1,5 +1,6 @@
 import { ERROR_STATUS, FIELD_ERRORS, TOKEN_HEADERS, LIMITS, PHONE_PATTERN, type ErrorCode, type Field, type GetEventResponse, type CreateEventResponse, type RegisterRequest, type RegisterResponse, type StoredCredentials,type TokenHeaders } from '../../../shared/contract.ts'
 import type {CreateInput} from '../forms'
+import {TOKEN_PATTERN} from '../storage'
 
 function headers(identity:StoredCredentials){
 const result:TokenHeaders={}
@@ -39,7 +40,7 @@ function time(value:unknown){
 return typeof value==='string'&&value.endsWith('Z')&&Number.isFinite(Date.parse(value))
 }
 function token(value:unknown){
-return typeof value==='string'&&/^[\w-]{43}$/.test(value)
+return typeof value==='string'&&TOKEN_PATTERN.test(value)
 }
 function checkRegistration(item:unknown,organizer:boolean){
 valid(object(item)&&typeof item.id==='string'&&/^[\w-]+$/.test(item.id)&&typeof item.nickname==='string'&&item.nickname.trim()&&time(item.registeredAt))

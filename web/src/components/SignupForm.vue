@@ -3,9 +3,9 @@ import {ref} from 'vue'
 import type {FieldErrors,GetEventResponse} from '../../../shared/contract.ts'
 import {api,failure} from '../api'
 import {message} from '../forms'
-import {saveRegistration} from '../storage'
-// refresh 由页面重新读取活动：joined 是报上了；full、started 是没报上，读不到最新状态时返回 false。
-const props=defineProps<{event:GetEventResponse;disabled?:boolean;refresh:(outcome:'joined'|'full'|'started')=>Promise<boolean>}>()
+import {identity,saveRegistration} from '../storage'
+// refresh 由页面重新读取活动：joined 是报上了；full、started 是没报上；existing 是这个浏览器已经报过名。读不到最新状态时返回 false。
+const props=defineProps<{event:GetEventResponse;disabled?:boolean;refresh:(outcome:'joined'|'full'|'started'|'existing')=>Promise<boolean>}>()
 const emit=defineEmits<{busy:[value:boolean]}>()
 const nickname=ref(''),phone=ref('')
 const busy=ref(false),failed=ref(false),composing=ref(false)
@@ -35,6 +35,12 @@ fields.value={}
 busy.value=true
 emit('busy',true)
 try{
+// 另一个标签页可能已经在这个活动里报过名：先重新读取，不再报一次，也不覆盖那条报名的凭证。
+// 读回来那条报名已经不在，本地记录会被清掉，接着照常报名。
+if(identity(props.event.slug).registration){
+if(!await props.refresh('existing')){failed.value=true;return}
+if(identity(props.event.slug).registration)return
+}
 // 昵称原样提交：首尾空白、看不见的字符都由接口按共享规则处理，前端不先改。
 const input={nickname:pasted?.shown===nickname.value?pasted.raw:nickname.value,phone:phone.value.trim()}
 const {registration,registrationToken}=await api.register(props.event.slug,input)

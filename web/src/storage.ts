@@ -2,6 +2,9 @@ import {reactive} from 'vue'
 import type {StoredCredentials} from '../../shared/contract.ts'
 type Signup=NonNullable<StoredCredentials['registration']>
 function key(slug:string){return 'laibulai:event:'+slug}
+// 凭证是 32 字节随机数的 base64url 写法，固定 43 位。
+export const TOKEN_PATTERN=/^[\w-]{43}$/
+const token=(value:unknown):value is string=>typeof value==='string'&&TOKEN_PATTERN.test(value)
 
 // 写不进 localStorage 时（浏览器禁止本地存储，或者存满了），凭证留在内存里：
 // 页面没关、没刷新之前身份照常有效；organizer、registration 标出哪一种没存下，页面据此提醒。
@@ -11,9 +14,10 @@ function stored(slug:string):StoredCredentials{
 const credentials:StoredCredentials={}
 try{
 const data=JSON.parse(localStorage.getItem(key(slug))??'{}')
-if(typeof data?.organizerToken==='string')credentials.organizerToken=data.organizerToken
+// 格式不对的凭证（贴错、带了换行或中文）当作没有：带着它请求发不出去，页面会一直加载失败。
+if(token(data?.organizerToken))credentials.organizerToken=data.organizerToken
 const item=data?.registration
-if(item && typeof item.id==='string' && typeof item.nickname==='string' && typeof item.token==='string'){
+if(item && typeof item.id==='string' && typeof item.nickname==='string' && token(item.token)){
 credentials.registration={id:item.id,nickname:item.nickname,token:item.token}
 }
 }catch{

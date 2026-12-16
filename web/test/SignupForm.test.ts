@@ -3,14 +3,14 @@ import {beforeEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 import SignupForm from '../src/components/SignupForm.vue'
 import {api} from '../src/api'
-import {identity,unsaved} from '../src/storage'
+import {identity,unsaved,saveRegistration} from '../src/storage'
 import {publicEvent,pending,token,breakStorage} from './helpers'
 import type {RegisterResponse} from '../../shared/contract.ts'
 
 vi.mock('../src/api',async original=>({...await original<typeof import('../src/api')>(),api:{register:vi.fn()}}))
 const register=vi.mocked(api.register)
 const result:RegisterResponse={registration:{id:'r9',nickname:'西瓜',registeredAt:'2029-12-01T00:00:00.000Z'},registrationToken:token}
-const refresh=vi.fn<(outcome:'joined'|'full'|'started')=>Promise<boolean>>()
+const refresh=vi.fn<(outcome:'joined'|'full'|'started'|'existing')=>Promise<boolean>>()
 beforeEach(()=>{localStorage.clear();register.mockReset();refresh.mockReset().mockResolvedValue(true)})
 
 async function filled(nickname=' 西瓜 ',phone=' 13800000009 '){
@@ -331,4 +331,64 @@ await form.trigger('submit')
 await flushPromises()
 expect(register.mock.calls[0]![1].nickname).toBe('   ')
 expect(form.get('[role=alert]').text()).toBe('请填写昵称')
+})
+
+// 同一个浏览器开了两个标签页：另一个标签页已经报上名，这个标签页的表单还在。
+const elsewhere={id:'r1',nickname:'土豆',token:'e'.repeat(43)}
+it('另一个标签页已经报过名：这里点“我来”只重新读取活动，不再发报名，原来的凭证不被覆盖',async()=>{
+const form=await filled('番茄','13800000002')
+saveRegistration('demo',elsewhere)
+refresh.mockImplementation(async()=>true)
+await form.trigger('submit')
+await flushPromises()
+expect(register).not.toHaveBeenCalled()
+expect(refresh.mock.calls).toEqual([['existing']])
+expect(identity('demo')).toEqual({registration:elsewhere})
+expect(form.find('[role=alert]').exists()).toBe(false)
+})
+it('本地存着的报名凭证已经过期：重新读取时被清掉，接着照常报名，只发一次',async()=>{
+saveRegistration('demo',elsewhere)
+register.mockResolvedValue(result)
+// 页面重新读取后发现那条报名已经不在，清掉本地的记录。
+refresh.mockImplementation(async outcome=>{
+if(outcome==='existing')localStorage.removeItem('laibulai:event:demo')
+return true
+})
+const form=await filled('西瓜','13800000009')
+await form.trigger('submit')
+await flushPromises()
+expect(refresh.mock.calls).toEqual([['existing'],['joined']])
+expect(register).toHaveBeenCalledTimes(1)
+expect(identity('demo')).toEqual({registration:{id:'r9',nickname:'西瓜',token}})
+})
+it('本地已有报名凭证但重新读取失败：提示没报上，不发报名，凭证保留，可以再点',async()=>{
+saveRegistration('demo',elsewhere)
+refresh.mockResolvedValue(false)
+const form=await filled('番茄','13800000002')
+await form.trigger('submit')
+await flushPromises()
+expect(register).not.toHaveBeenCalled()
+expect(form.get('[role=alert]').text()).toBe('没报上，再试一次')
+expect(button(form).element.disabled).toBe(false)
+expect(identity('demo')).toEqual({registration:elsewhere})
+})
+it('本地没有报名凭证：照常报名，先存下凭证再让页面重新读取',async()=>{
+register.mockResolvedValue(result)
+let seen:ReturnType<typeof identity>|undefined
+refresh.mockImplementation(async()=>{seen=identity('demo');return true})
+const form=await filled()
+await form.trigger('submit')
+await flushPromises()
+expect(register).toHaveBeenCalledTimes(1)
+expect(refresh.mock.calls).toEqual([['joined']])
+expect(seen).toEqual({registration:{id:'r9',nickname:'西瓜',token}})
+})
+it('别的活动存着报名凭证不影响这个活动报名',async()=>{
+saveRegistration('other',elsewhere)
+register.mockResolvedValue(result)
+const form=await filled()
+await form.trigger('submit')
+await flushPromises()
+expect(register).toHaveBeenCalledTimes(1)
+localStorage.removeItem('laibulai:event:other')
 })

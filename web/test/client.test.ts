@@ -80,3 +80,35 @@ const fetch=respond(null,204)
 await deleteRegistration('demo','r9',{registration:{id:'r9',nickname:'西瓜',token:'r'.repeat(43)}})
 expect(fetch.mock.calls[0]![1].headers).toEqual({[TOKEN_HEADERS.registration]:'r'.repeat(43)})
 })
+
+// 合法的成功返回必须能通过检查：检查写严了或写错了，页面会在后端已经成功之后显示失败。
+const organizerToken='aZ09-_'+'o'.repeat(37),registrationToken='aZ09-_'+'r'.repeat(37)
+const emptyEvent={slug:'k3Fz9QaB1x',title:'周六羽毛球局',startAt:'2030-01-05T06:00:00.000Z',location:'示例体育馆 3 号场',description:'',capacity:8,started:false,registeredCount:0,registrations:[],viewer:{isOrganizer:true,registrationId:null}}
+it('建活动：合法的 201 返回原样交给页面',async()=>{
+const body={slug:emptyEvent.slug,organizerToken,event:emptyEvent}
+const fetch=respond(body,201)
+await expect(createEvent({title:'周六羽毛球局',startAt:emptyEvent.startAt,location:'示例体育馆 3 号场',capacity:8,description:''})).resolves.toEqual(body)
+expect(fetch).toHaveBeenCalledWith('/api/events',expect.objectContaining({method:'POST'}))
+})
+it('报名：合法的 201 返回原样交给页面，里面没有手机号',async()=>{
+const body={registration:{id:'r8Hd2kLq0z',nickname:'土豆',registeredAt:'2029-12-16T08:00:00.000Z'},registrationToken}
+const fetch=respond(body,201)
+await expect(register(emptyEvent.slug,input)).resolves.toEqual(body)
+expect(fetch).toHaveBeenCalledWith('/api/events/k3Fz9QaB1x/registrations',expect.objectContaining({method:'POST',body:JSON.stringify(input)}))
+})
+it('带报名身份看活动：合法的返回能通过，认出自己那条报名',async()=>{
+const mine={id:'r8Hd2kLq0z',nickname:'土豆',registeredAt:'2029-12-16T08:00:00.000Z'}
+const body={...emptyEvent,registeredCount:2,registrations:[mine,{id:'r8Hd2kLq1z',nickname:'番茄',registeredAt:'2029-12-16T09:00:00Z'}],viewer:{isOrganizer:false,registrationId:mine.id}}
+respond(body)
+await expect(getEvent(emptyEvent.slug,{registration:{id:mine.id,nickname:'土豆',token:registrationToken}})).resolves.toEqual(body)
+})
+it('同时是发起人和报名人：合法的返回能通过',async()=>{
+const mine={id:'r8Hd2kLq0z',nickname:'土豆',registeredAt:'2029-12-16T08:00:00.000Z',phone:'13800000001'}
+const body={...emptyEvent,registeredCount:1,registrations:[mine],viewer:{isOrganizer:true,registrationId:mine.id}}
+respond(body)
+await expect(getEvent(emptyEvent.slug,{organizerToken,registration:{id:mine.id,nickname:'土豆',token:registrationToken}})).resolves.toEqual(body)
+})
+it.each([['42 位',registrationToken.slice(1)],['44 位',registrationToken+'r'],['带加号',registrationToken.slice(1)+'+']])('报名返回的凭证%s：拒绝',async(_,bad)=>{
+respond({registration:{id:'r8Hd2kLq0z',nickname:'土豆',registeredAt:'2029-12-16T08:00:00.000Z'},registrationToken:bad},201)
+await expect(register(emptyEvent.slug,input)).rejects.toThrow(TypeError)
+})
