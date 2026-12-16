@@ -34,6 +34,11 @@ area.setSelectionRange(kept.length,kept.length)
 // 组字时也同步，否则别处触发重新渲染会用旧值盖掉正在组的字。
 form.description=area.value
 }
+// 点开始时间输入框的任何位置都打开系统的日期时间选择器；不支持的浏览器照常用键盘输入。
+function pick(event:Event){
+try{(event.target as HTMLInputElement).showPicker?.()}
+catch{/* 浏览器不让这时候打开就算了，输入框本身还能用。 */}
+}
 async function submit(){
 if(busy.value)return
 failed.value=false
@@ -56,16 +61,16 @@ else failed.value=true
 <label v-for="key in (['title','startAt','location'] as const)" :key="key" class="field">
 <span class="label">{{ {title:'活动名称',startAt:'开始时间',location:'地点'}[key] }}</span>
 <LineIcon v-if="key!=='title'" class="prefix" :name="key==='startAt'?'calendar':'pin'"/>
-<input v-model="form[key]" :name="key" required :type="key==='startAt'?'datetime-local':'text'" :placeholder="key==='title'?'比如：周六羽毛球局':'比如：示例体育馆 3 号场'" :disabled="busy" :aria-invalid="!!fields[key]" @input="delete fields[key]">
+<input v-model="form[key]" :name="key" required :type="key==='startAt'?'datetime-local':'text'" :class="{empty:key==='startAt'&&!form[key]}" @click="key==='startAt'&&pick($event)" :placeholder="key==='title'?'比如：周六羽毛球局':'比如：示例体育馆 3 号场'" :disabled="busy" :aria-invalid="!!fields[key]" @input="delete fields[key]">
 <span v-if="fields[key]" class="error" role="alert">{{message(fields[key])}}</span>
 </label>
 <div class="field">
 <div class="row capacity">
 <div><label for="capacity" class="label">名额</label><small>{{LIMITS.capacityMin}} 到 {{LIMITS.capacityMax}} 人，报满后不能再报</small></div>
 <div class="stepper">
-<button type="button" aria-label="减少名额" :disabled="busy|| (capacity!==null&&capacity<=LIMITS.capacityMin)" @click="step(-1)">−</button>
+<button type="button" aria-label="减少名额" :disabled="busy|| (capacity!==null&&capacity<=LIMITS.capacityMin)" @click="step(-1)"><LineIcon name="minus"/></button>
 <input id="capacity" v-model="form.capacity" required name="capacity" inputmode="numeric" :disabled="busy" :aria-invalid="!!fields.capacity" @input="delete fields.capacity">
-<button type="button" aria-label="增加名额" :disabled="busy||(capacity!==null&&capacity>=LIMITS.capacityMax)" @click="step(1)">+</button>
+<button type="button" aria-label="增加名额" :disabled="busy||(capacity!==null&&capacity>=LIMITS.capacityMax)" @click="step(1)"><LineIcon name="plus"/></button>
 </div>
 </div>
 <span v-if="fields.capacity" role="alert" class="error">{{message(fields.capacity)}}</span>
@@ -80,6 +85,10 @@ else failed.value=true
 <style scoped>
 .prefix{position:absolute;top:43px;left:14px;color:var(--muted);pointer-events:none}
 .prefix+input{padding-left:44px}
+/* 左边已经有我们的日历图标，系统自带的那个不再显示；没选时间时那串占位用次要文字色。 */
+input[type=datetime-local]::-webkit-calendar-picker-indicator{display:none}
+input[type=datetime-local]{cursor:pointer}
+input.empty{color:var(--muted)}
 .capacity{justify-content:space-between}
 .capacity small{margin-top:4px}
 .stepper{display:flex;width:132px;flex:none;padding:0}

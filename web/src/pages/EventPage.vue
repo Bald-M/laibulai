@@ -111,7 +111,7 @@ else failed.value=true
 <button :disabled="reading" @click="retry">重新加载</button>
 </div>
 <template v-else-if="event.started">
-<div v-if="mine||!event.viewer.isOrganizer" class="card row notice"><LineIcon name="calendar"/>{{mine?'你已报名，活动已开始':'活动已开始，报名结束'}}</div>
+<div class="card row notice"><LineIcon name="calendar"/>{{mine?'你已报名，活动已开始':event.viewer.isOrganizer?'活动已开始，名单已锁定':'活动已开始，报名结束'}}</div>
 </template>
 <div v-else-if="mine" class="stack">
 <div class="card row notice"><LineIcon name="success"/>你已报名，昵称：{{mine.nickname}}</div>

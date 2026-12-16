@@ -266,3 +266,69 @@ await flushPromises()
 expect(page.text()).not.toContain('没建成，再试一次')
 expect(area.element.value).toBe('自带qiu')
 })
+
+describe('开始时间输入框',()=>{
+it('点输入框任何位置都去打开系统的日期时间选择器',async()=>{
+const page=mount(CreatePage,{attachTo:document.body})
+const field=input(page,'startAt')
+const showPicker=vi.fn()
+field.element.showPicker=showPicker
+await field.trigger('click')
+expect(showPicker).toHaveBeenCalledTimes(1)
+page.unmount()
+})
+it('浏览器没有 showPicker 或者它抛错时不影响输入',async()=>{
+const page=mount(CreatePage,{attachTo:document.body})
+const field=input(page,'startAt')
+// @ts-expect-error 模拟旧浏览器没有这个方法
+field.element.showPicker=undefined
+await field.trigger('click')
+field.element.showPicker=()=>{throw new DOMException('not allowed','NotAllowedError')}
+await field.trigger('click')
+await field.setValue('2030-01-05T14:00')
+expect(field.element.value).toBe('2030-01-05T14:00')
+page.unmount()
+})
+it('提交中（不可用）时不去打开选择器；名称、地点输入框不受影响',async()=>{
+createEvent.mockReturnValue(pending<CreateEventResponse>().promise)
+const page=await filled()
+const showPicker=vi.fn()
+input(page,'startAt').element.showPicker=showPicker
+input(page,'title').element.showPicker=showPicker
+await input(page,'title').trigger('click')
+expect(showPicker).not.toHaveBeenCalled()
+await page.get('form').trigger('submit')
+await input(page,'startAt').trigger('click')
+expect(showPicker).not.toHaveBeenCalled()
+})
+it('没选时间时用占位的样式，选了以后去掉',async()=>{
+const page=mount(CreatePage)
+expect(input(page,'startAt').classes()).toContain('empty')
+expect(input(page,'title').classes()).not.toContain('empty')
+await input(page,'startAt').setValue('2030-01-05T14:00')
+expect(input(page,'startAt').classes()).not.toContain('empty')
+await input(page,'startAt').setValue('')
+expect(input(page,'startAt').classes()).toContain('empty')
+})
+it('仍是系统的日期时间输入框，可以用键盘输入，有标签',()=>{
+const page=mount(CreatePage)
+const field=input(page,'startAt')
+expect(field.attributes('type')).toBe('datetime-local')
+expect(field.attributes('readonly')).toBeUndefined()
+expect(field.element.closest('label')!.textContent).toContain('开始时间')
+})
+})
+describe('名额加减按钮',()=>{
+it('用同一套线条图标，读屏文字还在',()=>{
+const page=mount(CreatePage)
+for(const control of [minus(page),plus(page)]){
+expect(control.find('svg').exists()).toBe(true)
+expect(control.get('svg').attributes('aria-hidden')).toBe('true')
+expect(control.get('svg').attributes('width')).toBe('20')
+expect(control.text()).toBe('')
+}
+expect(minus(page).attributes('aria-label')).toBe('减少名额')
+expect(plus(page).attributes('aria-label')).toBe('增加名额')
+expect(page.text()).toContain('1 到 99 人，报满后不能再报')
+})
+})

@@ -41,6 +41,7 @@ else{await nextTick();field.value?.focus();field.value?.select()}
 .share{display:flex;flex-direction:column;gap:12px}
 .field{margin-bottom:4px}
 .banner{flex-flow:row wrap;align-items:center;justify-content:space-between;background:var(--ink);color:white;padding:8px 8px 8px 16px;border-radius:12px}
+.banner strong{font-weight:600}
 .banner button{width:auto;min-height:44px;border-radius:22px;color:var(--ink);padding-inline:16px}
 .banner label{order:1;width:100%;min-width:0}
 .banner input{color:var(--ink)}
