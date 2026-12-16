@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 空白检查要对比目标分支或上一提交，需要完整历史
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.22.2
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint --workspace web
+      - run: npm run build
+      # 工作区没有未提交改动，直接 git diff --check 查不到东西，必须对比提交
+      - name: 空白检查（PR）
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git diff --check "origin/$BASE_REF...HEAD"
+      - name: 空白检查（push）
+        if: github.event_name == 'push'
+        run: git diff --check HEAD^ HEAD
