@@ -107,9 +107,42 @@ test('请求解析先于查活动，未知路由、活动不存在和服务异�
   failure(await request('/missing', 404), 'NOT_FOUND')
   failure(await read('missing', {}, 404), 'EVENT_NOT_FOUND')
   failure(await register('missing', { phone: [] }, 404), 'EVENT_NOT_FOUND')
+  failure(await register('missing', { ...guest, nickname: '\u0000' }, 404), 'EVENT_NOT_FOUND')
   failure(await remove('missing', 'absent', {}, 404), 'EVENT_NOT_FOUND')
   db.close()
   failure(await read('missing', {}, 500), 'INTERNAL')
+})
+
+test('昵称追加 NUL 和后缀不能创建显示同名的第二条报名', async t => {
+  const { create, register, read } = await fixture(t)
+  const { slug } = await create()
+  const { registration } = await register(slug, guest)
+  failure(await register(slug, { ...guest, nickname: '土豆\u0000x' }, 400), 'BAD_REQUEST')
+  assert.deepEqual((await read(slug)).registrations, [registration])
+})
+
+test('仅含 NUL 的昵称不能写入名单', async t => {
+  const { create, register, read } = await fixture(t)
+  const { slug } = await create()
+  failure(await register(slug, { ...guest, nickname: '\u0000' }, 400), 'BAD_REQUEST')
+  assert.deepEqual((await read(slug)).registrations, [])
+})
+
+test('仅含 NUL 的活动名称不能写入数据库', async t => {
+  const { create, db } = await fixture(t)
+  failure(await create({ title: '\u0000' }, 400), 'BAD_REQUEST')
+  assert.equal(db.prepare('SELECT count(*) AS n FROM events').get().n, 0)
+})
+
+test('孤立代理项替换为 U+FFFD，汉字和合法代理对在写入和读取时保持一致', async t => {
+  const { create, register, read } = await fixture(t)
+  const { slug, event } = await create({ title: '星\ud800🌙' })
+  assert.equal(event.title, '星\ufffd🌙')
+  const { registration } = await register(slug, { ...guest, nickname: '🌙\udc00星' })
+  assert.equal(registration.nickname, '🌙\ufffd星')
+  const saved = await read(slug)
+  assert.equal(saved.title, event.title)
+  assert.deepEqual(saved.registrations, [registration])
 })
 
 test('手机号拒绝可隐式转为合法号码的数字和数组，只对字符串去空白', async t => {
@@ -139,7 +172,7 @@ test('报名类型、格式、重名按顺序处理，满 8 人后拒绝任何�
   }
   failure(await register(slug, { ...guest, nickname: ' 土豆 ' }, 400), 'VALIDATION_FAILED', { nickname: 'NICKNAME_TAKEN' })
   for (let i = 1; i < 8; i++) await register(slug, { ...guest, nickname: '星' + i })
-  for (const data of [{}, { nickname: '' }, { phone: [] }, guest, { ...guest, nickname: '第九位' }]) {
+  for (const data of [{}, { nickname: '' }, { phone: [] }, { nickname: '\u0000' }, guest, { ...guest, nickname: '第九位' }]) {
     failure(await register(slug, data, 409), 'EVENT_FULL')
   }
   assert.equal((await read(slug)).registeredCount, 8)
@@ -242,6 +275,7 @@ test('开始优先于满员、报名不存在和凭证错误，取消和移除�
   const { registration, registrationToken } = await register(slug)
   db.exec('UPDATE events SET start_at = 0')
   failure(await register(slug, guest, 409), 'EVENT_STARTED')
+  failure(await register(slug, { ...guest, nickname: '\u0000' }, 409), 'EVENT_STARTED')
   failure(await remove(slug, 'absent', {}, 409), 'EVENT_STARTED')
   for (const headers of [member('wrong'), member(registrationToken), organizer(organizerToken)]) {
     failure(await remove(slug, registration.id, headers, 409), 'EVENT_STARTED')

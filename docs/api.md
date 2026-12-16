@@ -54,6 +54,7 @@
 
 - 字段缺少、值为 `null`、或类型对但内容不合规则（空字符串、太长、小数、不在范围、手机号格式不对、时间写法不对）：返回字段原因（`VALIDATION_FAILED`）。正常用页面操作只会出现这一类。
 - 字段有值但 JSON 类型不对：文字字段（`title`、`startAt`、`location`、`description`、`nickname`、`phone`）不是字符串，或 `capacity` 不是数字（包括 `"8"` 这样的字符串）：返回 `BAD_REQUEST`。只有绕过页面直接调接口才会出现。
+- 在字段类型检查这一步，文字字段含 NUL（`\u0000`）时返回 `BAD_REQUEST`，孤立的 UTF-16 代理项替换为 U+FFFD，合法代理对保持不变。
 - 请求里多出的字段忽略，不报错。
 
 ## 建活动 `POST /api/events`

@@ -1,3 +1,4 @@
+/// <reference lib="es2024.string" />
 import type { DatabaseSync } from 'node:sqlite'
 import { LIMITS, PHONE_PATTERN } from '../../shared/contract.ts'
 import type {
@@ -30,8 +31,8 @@ export class ApiFailure extends Error {
 
 function stringValue(value: unknown) {
   if (value == null) return ''
-  if (typeof value !== 'string') throw new ApiFailure({ code: 'BAD_REQUEST' })
-  return value
+  if (typeof value !== 'string' || value.includes('\u0000')) throw new ApiFailure({ code: 'BAD_REQUEST' })
+  return value.toWellFormed()
 }
 
 function validate(fields: FormatErrors) {
