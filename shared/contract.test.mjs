@@ -87,3 +87,16 @@ test('昵称仅移除约定码位，保留表情序列、大小写和内部空�
     assert.deepEqual(normalizeNickname(value), { value })
   }
 })
+
+test('仅由保留的不可见字符和空白组成的昵称视为未填，有正文时原样保留', () => {
+  const empty = [
+    '\u{e0100}', '\u{e01ef}', '\u{e0020}\u{e0067}\u{e007f}', '\u2065', '\u2800',
+    '　\u200d \ufe0f\u{e0100}\u{e007f}\u2065\u2800　',
+  ]
+  for (const raw of empty) {
+    assert.deepEqual(normalizeNickname(raw), { value: '', error: 'NICKNAME_REQUIRED' })
+  }
+  for (const value of ['土豆\ufe0f', '土\u200d豆', '\u200d 土豆', '星\u2800', '👨‍👩‍👧‍👦']) {
+    assert.deepEqual(normalizeNickname(value), { value })
+  }
+})

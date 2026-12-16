@@ -421,3 +421,14 @@ test('清理后的昵称用于判重、持久化和返回，完整保留组合�
   assert.deepEqual((await read(slug)).registrations.map(row => row.nickname), names)
   assert.deepEqual(db.prepare('SELECT nickname FROM registrations ORDER BY rowid').all().map(row => row.nickname), names)
 })
+
+test('不可见昵称不能占名额，保留字符仍参与有正文昵称的判重', async t => {
+  const { create, register, read } = await fixture(t)
+  const { slug } = await create()
+  for (const nickname of ['\u{e0100}', '\u{e0067}\u{e0062}', '\u2065', '\u2800', ' \u200d\u2065　\ufe0f\u{e0100}\u{e007f}\u2800']) {
+    failure(await register(slug, { ...guest, nickname }, 400), 'VALIDATION_FAILED', { nickname: 'NICKNAME_REQUIRED' })
+  }
+  const names = ['土豆', '土豆\ufe0f', '土\u200d豆', '\u200d 土豆', '👨‍👩‍👧‍👦']
+  for (const nickname of names) await register(slug, { ...guest, nickname })
+  assert.deepEqual((await read(slug)).registrations.map(row => row.nickname), names)
+})
