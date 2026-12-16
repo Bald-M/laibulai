@@ -12,6 +12,21 @@ export const LIMITS = {
 // 调用前先按接口约定去掉首尾空白。
 export const PHONE_PATTERN = /^1[0-9]{10}$/
 
+// 调用方先处理类型、NUL 和孤立代理项，保留原串首尾的控制字符供检查。
+export function normalizeNickname(raw: string): {
+  value: string
+  error?: 'NICKNAME_INVALID_CHAR' | 'NICKNAME_REQUIRED'
+} {
+  if (/[\u0001-\u001f\u007f-\u009f\u2028\u2029]/u.test(raw)) {
+    return { value: '', error: 'NICKNAME_INVALID_CHAR' }
+  }
+  // 保留组合表情所需的连接符和变体选择符，U+2065 也不在删除范围内。
+  const invisible = /[\u00ad\u034f\u061c\u115f\u1160\u3164\uffa0\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+  const value = raw.replace(invisible, '').trim()
+  if (/^[\s\u200d\ufe00-\ufe0f]*$/u.test(value)) return { value: '', error: 'NICKNAME_REQUIRED' }
+  return { value }
+}
+
 // Node 将 req.headers 的键转为小写。Express 中用 req.get(TOKEN_HEADERS.organizer) 等读取。
 export const TOKEN_HEADERS = {
   organizer: 'X-Organizer-Token',
@@ -42,7 +57,7 @@ export const FIELD_ERRORS = {
   location: ['LOCATION_REQUIRED', 'LOCATION_TOO_LONG'],
   capacity: ['CAPACITY_NOT_INTEGER', 'CAPACITY_OUT_OF_RANGE'],
   description: ['DESCRIPTION_TOO_LONG'],
-  nickname: ['NICKNAME_REQUIRED', 'NICKNAME_TOO_LONG', 'NICKNAME_TAKEN'],
+  nickname: ['NICKNAME_INVALID_CHAR', 'NICKNAME_REQUIRED', 'NICKNAME_TOO_LONG', 'NICKNAME_TAKEN'],
   phone: ['PHONE_INVALID'],
 } as const
 

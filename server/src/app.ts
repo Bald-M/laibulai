@@ -2,7 +2,6 @@ import express from 'express'
 import type { Request, RequestHandler, ErrorRequestHandler } from 'express'
 import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
 import { ERROR_STATUS, TOKEN_HEADERS } from '../../shared/contract.ts'
 import type { ApiError } from '../../shared/contract.ts'
 import { ApiFailure, createEvent, deleteRegistration, getEvent, register } from './events.ts'
@@ -32,10 +31,11 @@ const jsonObject: RequestHandler = (req, res, next) => {
 const handleError: ErrorRequestHandler = (cause, _req, res, _next) => {
   const error: ApiError = cause instanceof ApiFailure ? cause.error :
     { code: cause instanceof URIError ? 'BAD_REQUEST' : 'INTERNAL' }
+  if (error.code === 'INTERNAL') console.error(cause)
   res.status(ERROR_STATUS[error.code]).json({ error })
 }
 
-export function createApp(db: DatabaseSync) {
+export function createApp(db: DatabaseSync, dist = fileURLToPath(new URL('../../web/dist/', import.meta.url))) {
   const app = express()
   app.disable('x-powered-by')
   app.disable('etag')
@@ -59,8 +59,15 @@ export function createApp(db: DatabaseSync) {
   app.use('/api', (_req, _res, next) => next(new ApiFailure({ code: 'NOT_FOUND' })))
   app.use('/api', handleError)
 
-  const dist = fileURLToPath(new URL('../../web/dist/', import.meta.url))
   app.use(express.static(dist))
-  app.get('/{*path}', (_req, res) => res.sendFile(join(dist, 'index.html')))
+  app.get('/{*path}', (_req, res) => res.sendFile('index.html', { root: dist }))
+  const pageError: ErrorRequestHandler = (cause, _req, res, _next) => {
+    const status = cause.status ?? cause.statusCode
+    const code = Number.isInteger(status) && status >= 400 && status < 600 ? status : 500
+    if (code >= 500) console.error(cause)
+    if (!res.headersSent) res.status(code)
+    res.end()
+  }
+  app.use(pageError)
   return app
 }

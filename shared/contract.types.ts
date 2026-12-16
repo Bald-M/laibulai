@@ -61,3 +61,7 @@ function checkViewer(response: GetEventResponse) {
 const failure: ErrorResponse = { error: duplicate }
 // @ts-expect-error 凭证不能作为请求体字段
 const misplacedToken: RegisterRequest = { ...signup, organizerToken: created.organizerToken }
+
+const invalidNickname: ApiError = {
+  code: 'VALIDATION_FAILED', fields: { nickname: 'NICKNAME_INVALID_CHAR', phone: 'PHONE_INVALID' },
+}

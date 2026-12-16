@@ -1,10 +1,11 @@
 import { mkdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { LIMITS } from '../../shared/contract.ts'
 
-export function openDatabase(directory = process.env.DATA_DIR || '../data') {
-  mkdirSync(directory, { recursive: true })
+export function openDatabase(directory = process.env.DATA_DIR || fileURLToPath(new URL('../../data', import.meta.url))) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(directory, 'laibulai.db'))
   db.exec(`
     PRAGMA busy_timeout = 5000;
@@ -31,6 +32,9 @@ export function openDatabase(directory = process.env.DATA_DIR || '../data') {
       UNIQUE(event_id, nickname)
     ) STRICT;
   `)
+  if (db.prepare('PRAGMA user_version').get()?.user_version === 0) {
+    db.exec('PRAGMA user_version = 1')
+  }
   return db
 }
 

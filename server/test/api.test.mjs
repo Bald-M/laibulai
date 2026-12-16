@@ -97,8 +97,8 @@ test('建活动先判类型，格式错误一次返回，拒绝不存在的日�
   }
 })
 
-test('请求解析先于查活动，未知路由、活动不存在和服务异常分别处理', async t => {
-  const { request, read, register, remove, db } = await fixture(t)
+test('请求解析先于查活动，未知路由和活动不存在分别处理', async t => {
+  const { request, read, register, remove } = await fixture(t)
   for (const body of ['{', '[]', 'null', '1', '""', '', Buffer.from('{}')]) {
     const headers = typeof body === 'string' ? { 'Content-Type': 'application/json' } : {}
     failure(await request('/events', 400, { method: 'POST', body, headers }), 'BAD_REQUEST')
@@ -109,8 +109,6 @@ test('请求解析先于查活动，未知路由、活动不存在和服务异�
   failure(await register('missing', { phone: [] }, 404), 'EVENT_NOT_FOUND')
   failure(await register('missing', { ...guest, nickname: '\u0000' }, 404), 'EVENT_NOT_FOUND')
   failure(await remove('missing', 'absent', {}, 404), 'EVENT_NOT_FOUND')
-  db.close()
-  failure(await read('missing', {}, 500), 'INTERNAL')
 })
 
 test('昵称追加 NUL 和后缀不能创建显示同名的第二条报名', async t => {
@@ -332,4 +330,94 @@ test('两个凭证头忽略大小写，识别身份、保护手机号并授权�
     await remove(slug, next.registration.id, owner)
     assert.equal((await read(slug)).registeredCount, 0)
   }
+})
+
+test('甲不能取消同活动乙的报名，其他活动发起人也不能移除，名单保持报名顺序', async t => {
+  const { create, register, remove, read } = await fixture(t)
+  const a = await create()
+  const b = await create()
+  const first = await register(b.slug, { ...guest, nickname: 'C' })
+  const second = await register(b.slug, { ...guest, nickname: 'B' })
+  const third = await register(b.slug, { ...guest, nickname: 'A' })
+  for (const headers of [member(first.registrationToken), organizer(a.organizerToken)]) {
+    failure(await remove(b.slug, second.registration.id, headers, 403), 'FORBIDDEN')
+    const event = await read(b.slug)
+    assert.equal(event.registeredCount, 3)
+    assert.deepEqual(event.registrations, [first.registration, second.registration, third.registration])
+  }
+})
+
+test('接受 40 字地点、200 字说明和毫秒时间，六个文字字段均拒绝 NUL', async t => {
+  const { create, register, read } = await fixture(t)
+  const data = { location: '星'.repeat(40), description: '🌙'.repeat(200), startAt: '2099-01-01T00:00:00.123Z' }
+  const { slug } = await create(data)
+  const event = await read(slug)
+  for (const [key, value] of Object.entries(data)) assert.equal(event[key], value)
+  for (const key of ['title', 'startAt', 'location', 'description']) {
+    failure(await create({ [key]: 'x\u0000' }, 400), 'BAD_REQUEST')
+  }
+  for (const key of ['nickname', 'phone']) {
+    failure(await register(slug, { ...guest, [key]: 'x\u0000' }, 400), 'BAD_REQUEST')
+  }
+})
+
+test('超限、非 JSON 媒体类型和非法路径编码仅返回 BAD_REQUEST，内部异常才记录错误', async t => {
+  const { request, read, db } = await fixture(t)
+  const log = t.mock.method(console, 'error', () => {})
+  for (const [type, body] of [['application/json', JSON.stringify({ extra: 'x'.repeat(102400) })], ['text/plain', '{}']]) {
+    failure(await request('/events', 400, { method: 'POST', headers: { 'Content-Type': type }, body }), 'BAD_REQUEST')
+  }
+  failure(await read('%zz', {}, 400), 'BAD_REQUEST')
+  assert.equal(log.mock.callCount(), 0)
+  db.close()
+  failure(await read('missing', organizer('test-only-token'), 500), 'INTERNAL')
+  assert.equal(log.mock.callCount(), 1)
+  const args = log.mock.calls[0].arguments
+  assert.equal(args.length, 1)
+  assert.ok(args[0] instanceof Error)
+  assert.doesNotMatch(String(args[0]), /test-only-token/)
+})
+
+test('同文案的触发器错误和其他唯一约束都不能误报昵称重复', async t => {
+  const { create, register, db } = await fixture(t)
+  const { slug } = await create()
+  t.mock.method(console, 'error', () => {})
+  db.exec("CREATE TRIGGER fail BEFORE INSERT ON registrations BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: registrations.event_id, registrations.nickname'); END")
+  failure(await register(slug, guest, 500), 'INTERNAL')
+  db.exec('DROP TRIGGER fail; CREATE UNIQUE INDEX single_event ON registrations(event_id)')
+  await register(slug)
+  failure(await register(slug, { ...guest, nickname: '星' }, 500), 'INTERNAL')
+})
+
+test('昵称先拒绝控制字符，再判空和计长，字段类型优先且格式错误聚合', async t => {
+  const { create, register, read } = await fixture(t)
+  const { slug } = await create()
+  failure(await register(slug, { nickname: '土豆\n', phone: [] }, 400), 'BAD_REQUEST')
+  for (const nickname of ['土豆\n', '\t', '\u0085', '\u2028', '\u2029', '星'.repeat(13) + '\r']) {
+    failure(await register(slug, { nickname, phone: '' }, 400), 'VALIDATION_FAILED',
+      { nickname: 'NICKNAME_INVALID_CHAR', phone: 'PHONE_INVALID' })
+  }
+  for (const nickname of [' \u200b ', '\u200d', '\u200d \ufe0f'.repeat(5)]) {
+    failure(await register(slug, { ...guest, nickname }, 400), 'VALIDATION_FAILED', { nickname: 'NICKNAME_REQUIRED' })
+  }
+  assert.equal((await read(slug)).registeredCount, 0)
+})
+
+test('清理后的昵称用于判重、持久化和返回，完整保留组合表情', async t => {
+  const { create, register, read, db } = await fixture(t)
+  const { slug } = await create()
+  await register(slug, { ...guest, nickname: '土豆' })
+  for (const nickname of ['\u202e土豆', '　土豆　']) {
+    failure(await register(slug, { ...guest, nickname }, 400), 'VALIDATION_FAILED', { nickname: 'NICKNAME_TAKEN' })
+  }
+  const duplicate = { ...guest, nickname: '土\u200b豆' }
+  failure(await register(slug, duplicate, 400), 'VALIDATION_FAILED', { nickname: 'NICKNAME_TAKEN' })
+  failure(await register(slug, { ...duplicate, phone: '' }, 400), 'VALIDATION_FAILED', { phone: 'PHONE_INVALID' })
+  const names = ['土豆', '👨‍👩‍👧‍👦', '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', '1️⃣', '星'.repeat(12), 'A', 'a', '星\u2065']
+  for (const name of names.slice(1)) {
+    const result = await register(slug, { ...guest, nickname: '\u202e　' + name + '　\u200b' })
+    assert.equal(result.registration.nickname, name)
+  }
+  assert.deepEqual((await read(slug)).registrations.map(row => row.nickname), names)
+  assert.deepEqual(db.prepare('SELECT nickname FROM registrations ORDER BY rowid').all().map(row => row.nickname), names)
 })

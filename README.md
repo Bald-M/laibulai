@@ -29,7 +29,7 @@ npm start --workspace server
 2. 运行 `npm start`，先用 `npm run build` 打包前端，再启动后端。
 3. 电脑和手机连同一个 Wi-Fi，都用终端打印的 `http://<电脑局域网 IP>:8787` 打开。不要混用 `localhost`，否则手机无法打开分享链接，浏览器也无法识别原地址保存的凭证。
 
-默认数据库为 `data/laibulai.db`。用 `DATA_DIR` 更改数据目录时，载入示例和启动服务要使用同一目录。端口可通过 `PORT` 调整。局域网 HTTP 是明文传输，只用编造的数据。
+默认数据库为 `data/laibulai.db`。备份时先停止服务，再复制整个 `data/` 目录（自定义目录时复制整个 `DATA_DIR`）。用 `DATA_DIR` 更改数据目录时，载入示例和启动服务要使用同一目录。端口可通过 `PORT` 调整。局域网 HTTP 是明文传输，只用编造的数据。
 
 开发时，`npm run dev` 同时运行两个工作区的 `dev` 脚本。只开发页面时可用 `npm run dev:mock` 启动前端的内存示例模式。
 

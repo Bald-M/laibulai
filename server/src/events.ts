@@ -1,6 +1,6 @@
 /// <reference lib="es2024.string" />
 import type { DatabaseSync } from 'node:sqlite'
-import { LIMITS, PHONE_PATTERN } from '../../shared/contract.ts'
+import { LIMITS, PHONE_PATTERN, normalizeNickname } from '../../shared/contract.ts'
 import type {
   ApiError, CreateEventResponse, FormatErrors, GetEventResponse,
   OrganizerRegistration, PublicRegistration, RegisterResponse,
@@ -132,10 +132,11 @@ export function register(db: DatabaseSync, slug: string, body: Body): RegisterRe
     const count = db.prepare('SELECT count(*) AS n FROM registrations WHERE event_id = ?').get(event.id)
     if (Number(count?.n) >= event.capacity) throw new ApiFailure({ code: 'EVENT_FULL' })
 
-    const nickname = stringValue(body.nickname).trim()
+    const rawNickname = stringValue(body.nickname)
     const phone = stringValue(body.phone).trim()
     const fields: FormatErrors = {}
-    if (!nickname) fields.nickname = 'NICKNAME_REQUIRED'
+    const { value: nickname, error } = normalizeNickname(rawNickname)
+    if (error) fields.nickname = error
     else if (Array.from(nickname).length > LIMITS.nicknameMax) fields.nickname = 'NICKNAME_TOO_LONG'
     if (!PHONE_PATTERN.test(phone)) fields.phone = 'PHONE_INVALID'
     validate(fields)
@@ -149,7 +150,8 @@ export function register(db: DatabaseSync, slug: string, body: Body): RegisterRe
         .run(id, event.id, nickname, phone, hash(registrationToken), now, event.id, event.capacity)
       if (!result.changes) throw new ApiFailure({ code: 'EVENT_FULL' })
     } catch (error) {
-      if (error instanceof Error && error.message === 'UNIQUE constraint failed: registrations.event_id, registrations.nickname') {
+      if (error instanceof Error && 'errcode' in error && error.errcode === 2067 &&
+        /\bregistrations\.event_id,\s*registrations\.nickname$/.test(error.message)) {
         throw new ApiFailure({ code: 'VALIDATION_FAILED', fields: { nickname: 'NICKNAME_TAKEN' } })
       }
       throw error
