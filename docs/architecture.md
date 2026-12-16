@@ -41,9 +41,11 @@ laibulai/
 ├─ package.json        # npm workspaces；根脚本见下表
 ├─ README.md           # 启动、载入示例数据、手机访问
 ├─ AGENTS.md
+├─ CLAUDE.md           # 项目规则，第 7 节是本项目补充
 ├─ docs/
 │  ├─ api.md           # 接口约定
-│  └─ architecture.md  # 本文
+│  ├─ architecture.md  # 本文
+│  └─ rules/           # 接口规则 api-rules.md、数据库规则 database-rules.md
 ├─ shared/
 │  └─ contract.ts      # 前后端共用：字段上限、失败原因标识、请求和返回的类型
 ├─ server/
