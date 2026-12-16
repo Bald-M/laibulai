@@ -24,7 +24,7 @@ const seats=computed(()=>Array.from({length:Math.min(24,props.event.capacity)},(
 /* 空座位的虚线圈画成矢量图：桌面浏览器的手机尺寸下 border 的 1.5px 会被取整成 1px。
    一圈固定 16 段虚线，线宽不随座位大小缩放；颜色同 --border。 */
 .seats span{aspect-ratio:1;border-radius:50%;display:grid;place-content:center;font-weight:600;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Ccircle cx='22' cy='22' r='21.25' fill='none' stroke='%237f8c85' stroke-width='1.5' pathLength='32' stroke-dasharray='1' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center/100% 100%}
-.seats .taken{background:var(--ink);color:white}
+.seats .taken{overflow:clip;background:var(--ink);color:white}
 .seats .mine{background:var(--yellow);color:var(--ink)}
 .nicknames{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;padding:0;list-style:none}
 /* 先按完整标签排版，单个昵称比整行还宽时才在标签内换行。 */
