@@ -9,7 +9,7 @@ import LineIcon from '../components/LineIcon.vue'
 const router=useRouter()
 const form=reactive({title:'',startAt:'',location:'',capacity:'8',description:''})
 const capacity=computed(()=>capacityNumber(form.capacity))
-const count=computed(()=>Array.from(form.description).length)
+const count=computed(()=>Math.min(LIMITS.descriptionMax,Array.from(form.description).length))
 const fields=ref<FormatErrors>({})
 const busy=ref(false),failed=ref(false)
 function step(delta:number){
@@ -19,8 +19,19 @@ form.capacity=String(Math.min(LIMITS.capacityMax,Math.max(LIMITS.capacityMin,Mat
 }
 function limit(event:Event){
 const area=event.target as HTMLTextAreaElement
-if((event as InputEvent).isComposing)return
-area.value=truncate(area.value)
+// 组字过程中不动输入框，组完（compositionend）再处理。
+if(!(event as InputEvent).isComposing){
+const excess=Array.from(area.value).length-LIMITS.descriptionMax
+if(excess>0){
+// 放不下的字从刚输入的位置去掉，不吞后面原有的字，光标留在原处。
+const caret=area.selectionStart
+const typed=Array.from(area.value.slice(0,caret))
+const kept=typed.slice(0,Math.max(0,typed.length-excess)).join('')
+area.value=truncate(kept+area.value.slice(caret))
+area.setSelectionRange(kept.length,kept.length)
+}
+}
+// 组字时也同步，否则别处触发重新渲染会用旧值盖掉正在组的字。
 form.description=area.value
 }
 async function submit(){

@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-import {beforeEach,expect,it,vi} from 'vitest'
+import {beforeEach,expect,it,vi,describe} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 import CreatePage from '../src/pages/CreatePage.vue'
 import {api} from '../src/api'
-import {identity} from '../src/storage'
-import {organizerEvent,pending,token} from './helpers'
+import {identity,unsaved} from '../src/storage'
+import {organizerEvent,pending,token,breakStorage} from './helpers'
 import type {CreateEventResponse} from '../../shared/contract.ts'
 
 const push=vi.fn()
@@ -170,4 +170,99 @@ expect(page.find('[role=alert]').exists()).toBe(true)
 createEvent.mockReturnValue(pending<CreateEventResponse>().promise)
 await page.get('form').trigger('submit')
 expect(page.find('[role=alert]').exists()).toBe(false)
+})
+it('建成了但浏览器存不下身份：不提示没建成，只建一个，照常跳转，当前页面里仍是发起人',async()=>{
+const restore=breakStorage('abc')
+createEvent.mockResolvedValue(created)
+const page=await filled()
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(page.find('[role=alert]').exists()).toBe(false)
+expect(push).toHaveBeenCalledWith('/e/abc/created')
+expect(createEvent).toHaveBeenCalledTimes(1)
+expect(push).toHaveBeenCalledTimes(1)
+expect(identity('abc')).toEqual({organizerToken:token})
+expect(unsaved('abc').organizer).toBe(true)
+expect(localStorage.getItem('laibulai:event:abc')).toBeNull()
+restore()
+})
+
+describe('说明满 200 字后',()=>{
+const full='甲乙丙丁戊己庚辛壬癸'.repeat(20)
+async function typedIn(value:string,caret:number,initial=full,init:EventInit&{isComposing?:boolean}={}){
+const page=mount(CreatePage,{attachTo:document.body})
+const area=page.get<HTMLTextAreaElement>('textarea')
+await area.setValue(initial)
+area.element.value=value
+area.element.setSelectionRange(caret,caret)
+await area.trigger('input',init)
+return {page,area}
+}
+it('在中间插一个字：新字不留下，末尾的字不被吞，光标回到原处',async()=>{
+const {page,area}=await typedIn(full.slice(0,10)+'新'+full.slice(10),11)
+expect(area.element.value).toBe(full)
+expect(area.element.selectionStart).toBe(10)
+expect(page.get('.counter').text()).toBe('200/200')
+page.unmount()
+})
+it('在开头和末尾输入同样不留下',async()=>{
+const start=await typedIn('新'+full,1)
+expect(start.area.element.value).toBe(full)
+expect(start.area.element.selectionStart).toBe(0)
+const end=await typedIn(full+'新',201)
+expect(end.area.element.value).toBe(full)
+start.page.unmount();end.page.unmount()
+})
+it('选中 3 个字换成 5 个字：只留下放得下的 3 个，后面的字都在',async()=>{
+const {area}=await typedIn(full.slice(0,5)+'ABCDE'+full.slice(8),10)
+expect(area.element.value).toBe(full.slice(0,5)+'ABC'+full.slice(8))
+expect(area.element.selectionStart).toBe(8)
+})
+it('往 150 字中间粘贴 100 字：留下前 50 个，原来的后半段都在',async()=>{
+const base=full.slice(0,150),pasted='粘'.repeat(100)
+const {area}=await typedIn(base.slice(0,50)+pasted+base.slice(50),150,base)
+expect(area.element.value).toBe(base.slice(0,50)+'粘'.repeat(50)+base.slice(50))
+expect(area.element.selectionStart).toBe(100)
+})
+it('表情按一个字算，不会被截成半个',async()=>{
+const balls='🎾'.repeat(200)
+const {area}=await typedIn(balls.slice(0,6)+'🏸'+balls.slice(6),8,balls)
+expect(area.element.value).toBe(balls)
+expect(area.element.selectionStart).toBe(6)
+const almost='🎾'.repeat(199)
+const two=await typedIn(almost.slice(0,6)+'🏸🏓'+almost.slice(6),10,almost)
+expect(two.area.element.value).toBe(almost.slice(0,6)+'🏸'+almost.slice(6))
+expect(Array.from(two.area.element.value)).toHaveLength(200)
+})
+it('中文输入法组字过程中不动输入框，组完再去掉放不下的字，末尾不被吞',async()=>{
+const {page,area}=await typedIn(full.slice(0,10)+'pin'+full.slice(10),13,full,{isComposing:true})
+expect(area.element.value).toBe(full.slice(0,10)+'pin'+full.slice(10))
+expect(page.get('.counter').text()).toBe('200/200')
+area.element.value=full.slice(0,10)+'拼'+full.slice(10)
+area.element.setSelectionRange(11,11)
+await area.trigger('compositionend')
+expect(area.element.value).toBe(full)
+page.unmount()
+})
+it('没满时组字照常留下',async()=>{
+const {area}=await typedIn('自带pin',5,'自带',{isComposing:true})
+area.element.value='自带拼'
+area.element.setSelectionRange(3,3)
+await area.trigger('compositionend')
+expect(area.element.value).toBe('自带拼')
+})
+})
+it('建活动失败后第一次在说明里用输入法组字，正在组的字不被清掉',async()=>{
+createEvent.mockRejectedValueOnce(new TypeError())
+const page=await filled()
+const area=page.get<HTMLTextAreaElement>('textarea')
+await area.setValue('自带')
+await page.get('form').trigger('submit')
+await flushPromises()
+expect(page.text()).toContain('没建成，再试一次')
+area.element.value='自带qiu'
+await area.trigger('input',{isComposing:true})
+await flushPromises()
+expect(page.text()).not.toContain('没建成，再试一次')
+expect(area.element.value).toBe('自带qiu')
 })
