@@ -154,8 +154,23 @@ test('API 错误日志只含分类、路由模板和可选的整数错误编号'
       assert.equal(response.status, 500)
       assert.deepEqual(await response.json(), { error: { code: 'INTERNAL' } })
     }
+    async function checkRegistrationError(error) {
+      db.prepare = () => { throw error }
+      await check('/registrations', { method: 'POST', body })
+    }
     try {
       await check('')
+      await checkRegistrationError({ code: 'ERR_SQLITE_ERROR', errcode: 8 })
+      let getterCalls = 0
+      const getterError = Object.assign(new Error(body), { errcode: 8 })
+      Object.defineProperty(getterError, 'code', {
+        get() {
+          getterCalls++
+          return 'ERR_SQLITE_ERROR'
+        },
+      })
+      await checkRegistrationError(getterError)
+      assert.equal(getterCalls, 0)
       for (const [code, errcode] of [
         ['private-code', 8],
         ['ERR_SQLITE_ERROR', 13800000001],
@@ -164,11 +179,12 @@ test('API 错误日志只含分类、路由模板和可选的整数错误编号'
         ['ERR_SQLITE_ERROR', '13800000001'],
         ['ERR_SQLITE_ERROR', 1.5],
         ['ERR_SQLITE_ERROR', { phone: '13800000001' }],
+        ['ERR_SQLITE_ERROR', '8'],
+        ['ERR_SQLITE_ERROR', 0],
+        ['ERR_SQLITE_ERROR', 65535],
       ]) {
-        db.prepare = () => {
-          throw Object.assign(new Error(body), { name: 'private-name', code, headers, body, errcode })
-        }
-        await check('/registrations', { method: 'POST', body })
+        const error = Object.assign(new Error(body), { name: 'private-name', code, headers, body, errcode })
+        await checkRegistrationError(error)
       }
       db.close()
       await check('/registrations/private-id', { method: 'DELETE' })
@@ -181,7 +197,9 @@ test('API 错误日志只含分类、路由模板和可选的整数错误编号'
   assert.doesNotMatch(result.stderr, /13800000001|private-|fake-owner|fake-member|nickname|phone|Token|stack/)
   assert.equal(result.stderr, [
     '{"code":"API_INTERNAL","route":"/api/events/:slug","errcode":1}',
-    ...Array(7).fill('{"code":"API_INTERNAL","route":"/api/events/:slug/registrations"}'),
+    ...Array(10).fill('{"code":"API_INTERNAL","route":"/api/events/:slug/registrations"}'),
+    '{"code":"API_INTERNAL","route":"/api/events/:slug/registrations","errcode":0}',
+    '{"code":"API_INTERNAL","route":"/api/events/:slug/registrations","errcode":65535}',
     '{"code":"API_INTERNAL","route":"/api/events/:slug/registrations/:id"}',
     '',
   ].join('\n'))
