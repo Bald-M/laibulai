@@ -5,7 +5,7 @@
 
 ## 当前可运行的检查
 
-使用 Node.js 22.18 或更高版本，在仓库根目录运行：
+开发和构建推荐使用 Node.js 22.22.2。在仓库根目录运行：
 
 ```sh
 npm install
@@ -13,6 +13,19 @@ npm test
 ```
 
 根目录的 `npm test` 先检查共享契约和工作区类型，再运行共享常量测试及各工作区测试。接口测试使用临时数据库。
+
+## Node.js 版本与开发依赖
+
+根包的 `engines.node` 保留运行下限 `>=22.18.0`，在该版本上，后端无需额外参数就能直接运行项目里的 TypeScript 文件。
+
+开发工具链有更严格的要求。当前锁文件中，`@vue/test-utils` 通过 `js-beautify` 引入的 `nopt@10.0.1` 和 `abbrev@5.0.0` 要求 `^22.22.2 || ^24.15.0 || >=26.0.0`。在 Node.js 22.18.0 和 22.19.0 上，默认配置下的 `npm ci` 会提示两条 `EBADENGINE` 警告，安装、测试和构建仍可通过。启用 `engine-strict` 时，请使用符合开发依赖要求的版本。
+
+根目录 `package.json` 的两处 `overrides` 仅针对 `js-beautify@2.0.3` 这条开发依赖链，用来消除旧版依赖的审计告警。
+
+- `js-beautify` 要求 `glob@^13.0.6`，会间接引入 `minimatch` 10。覆盖为 `glob@^14.0.9` 后可使用 `minimatch` 11。
+- 同一依赖链上的 `editorconfig@3.0.2` 直接要求 `minimatch@~10.2.4`。仅升级 `glob` 仍会保留这份旧依赖，因此另行覆盖为 `minimatch@^11.0.13`。
+
+当上游放宽版本范围，允许直接安装修复版时，逐条移除对应覆盖并更新锁文件。运行 `npm ci` 后用 `npm ls js-beautify glob editorconfig minimatch` 核对依赖树，再运行 `npm audit`、`npm test` 和 `npm run build`，确认告警没有恢复且检查通过。
 
 ## 启动
 
