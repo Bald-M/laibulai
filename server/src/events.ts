@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { LIMITS } from '../../shared/contract.ts'
+import { LIMITS, PHONE_PATTERN } from '../../shared/contract.ts'
 import type {
   ApiError, CreateEventResponse, FormatErrors, GetEventResponse,
   OrganizerRegistration, PublicRegistration, RegisterResponse,
@@ -136,7 +136,7 @@ export function register(db: DatabaseSync, slug: string, body: Body): RegisterRe
     const fields: FormatErrors = {}
     if (!nickname) fields.nickname = 'NICKNAME_REQUIRED'
     else if (Array.from(nickname).length > LIMITS.nicknameMax) fields.nickname = 'NICKNAME_TOO_LONG'
-    if (phone.length !== LIMITS.phoneLength || !/^1\d+$/.test(phone)) fields.phone = 'PHONE_INVALID'
+    if (!PHONE_PATTERN.test(phone)) fields.phone = 'PHONE_INVALID'
     validate(fields)
 
     const id = newId()

@@ -101,6 +101,7 @@ test('请求解析先于查活动，未知路由、活动不存在和服务异�
   const { request, read, register, remove, db } = await fixture(t)
   for (const body of ['{', '[]', 'null', '1', '""', '', Buffer.from('{}')]) {
     const headers = typeof body === 'string' ? { 'Content-Type': 'application/json' } : {}
+    failure(await request('/events', 400, { method: 'POST', body, headers }), 'BAD_REQUEST')
     failure(await request('/events/missing/registrations', 400, { method: 'POST', body, headers }), 'BAD_REQUEST')
   }
   failure(await request('/missing', 404), 'NOT_FOUND')
@@ -109,6 +110,18 @@ test('请求解析先于查活动，未知路由、活动不存在和服务异�
   failure(await remove('missing', 'absent', {}, 404), 'EVENT_NOT_FOUND')
   db.close()
   failure(await read('missing', {}, 500), 'INTERNAL')
+})
+
+test('手机号拒绝可隐式转为合法号码的数字和数组，只对字符串去空白', async t => {
+  const { create, register, read } = await fixture(t)
+  const { slug, organizerToken } = await create()
+  for (const phone of [13800000001, ['13800000001']]) {
+    failure(await register(slug, { ...guest, phone }, 400), 'BAD_REQUEST')
+  }
+  failure(await register(slug, { ...guest, phone: null }, 400), 'VALIDATION_FAILED', { phone: 'PHONE_INVALID' })
+  await register(slug, { ...guest, phone: '  13800000001  ' })
+  const event = await read(slug, organizer(organizerToken))
+  assert.deepEqual(event.registrations.map(row => row.phone), ['13800000001'])
 })
 
 test('报名类型、格式、重名按顺序处理，满 8 人后拒绝任何字段组合', async t => {
@@ -130,6 +143,20 @@ test('报名类型、格式、重名按顺序处理，满 8 人后拒绝任何�
     failure(await register(slug, data, 409), 'EVENT_FULL')
   }
   assert.equal((await read(slug)).registeredCount, 8)
+})
+
+test('即使预检少计一人，格式错误仍先返回，条件插入也先于重名拒绝满员报名', async t => {
+  const { create, register, read, db } = await fixture(t)
+  const { slug } = await create({ capacity: 1 })
+  await register(slug)
+  // 正常事务内不会出现这个窗口。只模拟预检漏计，保留真实 SQLite 插入和唯一约束。
+  const prepare = db.prepare.bind(db)
+  t.mock.method(db, 'prepare', sql =>
+    /^SELECT count\(\*\) AS n/i.test(sql) ? prepare('SELECT 0 AS n WHERE ? IS NOT NULL') : prepare(sql))
+  failure(await register(slug, { ...guest, phone: '' }, 400), 'VALIDATION_FAILED', { phone: 'PHONE_INVALID' })
+  failure(await register(slug, guest, 409), 'EVENT_FULL')
+  failure(await register(slug, { ...guest, nickname: '星星' }, 409), 'EVENT_FULL')
+  assert.equal((await read(slug)).registeredCount, 1)
 })
 
 test('10 个并发请求抢最后一席，只有一个成功', async t => {

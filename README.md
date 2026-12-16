@@ -10,13 +10,20 @@ npm install
 npm test
 ```
 
-目前只有仓库骨架。根目录声明了 `server` 和 `web` 两个 npm 工作区，尚未提供服务、页面或示例数据。
-`npm test` 先运行 `npm run typecheck` 检查 [契约类型用例](shared/contract.types.ts)，
-再用 `node --test shared/contract.test.mjs` 检查共享常量。当前测试范围仅限[共享契约](shared/contract.ts)，不覆盖接口或页面。
+根目录的 `npm test` 先检查共享契约和工作区类型，再运行共享常量测试及各工作区测试。接口测试使用临时数据库。
 
-## 工作区就绪后的启动步骤
+## 单独运行后端
 
-以下命令依赖后续工作区，目前执行会失败。工作区加入后先在根目录重新运行 `npm install`。
+当前版本提供接口和示例数据，页面工作区尚未加入。安装依赖后在根目录运行：
+
+```sh
+npm run seed
+npm start --workspace server
+```
+
+载入示例是可选步骤。服务启动后，用终端打印的局域网地址加 `/api/events/demo-open` 查看示例。重复载入只重置四个示例活动，并换发发起人凭证。载入时终端输出的凭证仅供本地测试，请勿分享。
+
+## 页面工作区加入后
 
 1. 可选：运行 `npm run seed` 载入四个示例活动。重复执行只重置示例活动。
 2. 运行 `npm start`，先用 `npm run build` 打包前端，再启动后端。
