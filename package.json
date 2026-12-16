@@ -13,7 +13,7 @@
     "dev": "concurrently --kill-others \"npm run dev --workspace server\" \"npm run dev --workspace web\"",
     "dev:mock": "npm run dev:mock --workspace web",
     "typecheck": "tsc -p .",
-    "test": "npm run typecheck && node --test shared/contract.test.mjs"
+    "test": "npm run typecheck && node --test shared/contract.test.mjs && npm test --workspaces --if-present"
   },
   "devDependencies": {
     "concurrently": "^9.2.5",
