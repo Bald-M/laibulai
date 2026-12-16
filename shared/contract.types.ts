@@ -1,7 +1,8 @@
+import { isOrganizerEvent } from './contract.ts'
 import type {
   ApiError, CreateEventRequest, CreateEventResponse, GetEventResponse,
   RegisterResponse, RegisterRequest, DeleteRegistrationResponse,
-  GetEventRequest, DeleteRegistrationRequest, ErrorResponse,
+  OrganizerEvent, PublicEvent, TokenHeaders, ErrorResponse,
 } from './contract.ts'
 
 const request: CreateEventRequest = {
@@ -42,10 +43,21 @@ const misplaced: ApiError = { code: 'VALIDATION_FAILED', fields: { nickname: 'PH
 // @ts-expect-error 重名只在没有其他字段错误时单独返回
 const mixed: ApiError = { code: 'VALIDATION_FAILED', fields: { nickname: 'NICKNAME_TAKEN', phone: 'PHONE_INVALID' } }
 
-const read: GetEventRequest = { slug: created.slug }
-const remove: DeleteRegistrationRequest = {
-  ...read, id: registration.id, headers: { 'X-Registration-Token': result.registrationToken },
+const headers: TokenHeaders = { 'X-Registration-Token': result.registrationToken }
+// @ts-expect-error 凭证请求头必须使用契约中的名称
+const unknownHeader: TokenHeaders = { 'X-Token': created.organizerToken }
+
+function checkViewer(response: GetEventResponse) {
+  if (isOrganizerEvent(response)) {
+    response satisfies OrganizerEvent
+    response.registrations.map(entry => entry.phone satisfies string)
+  } else {
+    response satisfies PublicEvent
+    // @ts-expect-error 公开名单不能把手机号当成字符串使用
+    response.registrations.map(entry => entry.phone satisfies string)
+  }
 }
+
 const failure: ErrorResponse = { error: duplicate }
 // @ts-expect-error 凭证不能作为请求体字段
 const misplacedToken: RegisterRequest = { ...signup, organizerToken: created.organizerToken }

@@ -12,7 +12,7 @@
     "seed": "npm run seed --workspace server",
     "dev": "concurrently --kill-others \"npm run dev --workspace server\" \"npm run dev --workspace web\"",
     "dev:mock": "npm run dev:mock --workspace web",
-    "typecheck": "tsc --noEmit --strict --exactOptionalPropertyTypes --erasableSyntaxOnly --verbatimModuleSyntax --allowImportingTsExtensions --module nodenext --target es2022 shared/contract.types.ts",
+    "typecheck": "tsc -p .",
     "test": "npm run typecheck && node --test shared/contract.test.mjs"
   },
   "devDependencies": {

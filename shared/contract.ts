@@ -9,6 +9,10 @@ export const LIMITS = {
   phoneLength: 11,
 } as const
 
+// 调用前先按接口约定去掉首尾空白。
+export const PHONE_PATTERN = /^1[0-9]{10}$/
+
+// Node 将 req.headers 的键转为小写。Express 中用 req.get(TOKEN_HEADERS.organizer) 等读取。
 export const TOKEN_HEADERS = {
   organizer: 'X-Organizer-Token',
   registration: 'X-Registration-Token',
@@ -102,6 +106,10 @@ export interface OrganizerEvent extends EventDetails {
 
 export type GetEventResponse = PublicEvent | OrganizerEvent
 
+export function isOrganizerEvent(event: GetEventResponse): event is OrganizerEvent {
+  return event.viewer.isOrganizer
+}
+
 export interface CreateEventResponse {
   slug: string
   organizerToken: string
@@ -118,13 +126,3 @@ export interface RegisterResponse {
 }
 
 export type DeleteRegistrationResponse = void
-
-// GET 和 DELETE 没有请求体，slug 和 id 来自路径。
-export interface GetEventRequest {
-  slug: string
-  headers?: TokenHeaders
-}
-
-export interface DeleteRegistrationRequest extends GetEventRequest {
-  id: string
-}

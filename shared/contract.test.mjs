@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ERROR_STATUS, FIELD_ERRORS, LIMITS, TOKEN_HEADERS } from './contract.ts'
+import { ERROR_STATUS, FIELD_ERRORS, LIMITS, PHONE_PATTERN, TOKEN_HEADERS, isOrganizerEvent } from './contract.ts'
 
 test('两种凭证使用独立的请求头', () => {
   assert.deepEqual(TOKEN_HEADERS, {
@@ -33,4 +33,24 @@ test('每个输入框只接收对应的字段原因', () => {
     nickname: ['NICKNAME_REQUIRED', 'NICKNAME_TOO_LONG', 'NICKNAME_TAKEN'],
     phone: ['PHONE_INVALID'],
   })
+})
+
+test('空名单也按查看者身份区分发起人和公众', () => {
+  const event = {
+    slug: 'demo-empty', title: '纸飞机大赛', location: '示例公园', description: '',
+    capacity: 8, startAt: '2030-01-01T00:00:00Z', started: false,
+    registeredCount: 0, registrations: [],
+  }
+  for (const isOrganizer of [true, false]) {
+    const viewer = { isOrganizer, registrationId: null }
+    assert.equal(isOrganizerEvent({ ...event, viewer }), isOrganizer)
+  }
+})
+
+test('手机号去掉首尾空白后必须是 1 开头的 11 位数字', () => {
+  assert.ok(PHONE_PATTERN.test(' 13800000001 '.trim()))
+  assert.ok(PHONE_PATTERN.test('10000000000'))
+  for (const value of ['', '1380000000', '138000000010', '23800000001', '1380000000a', '138 0000001', '1380000000１']) {
+    assert.equal(PHONE_PATTERN.test(value), false, value)
+  }
 })
